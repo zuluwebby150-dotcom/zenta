@@ -35,7 +35,7 @@ function startData(){ if(started) return; started=true; dataUnsubs.forEach(f=>f(
   }, e => { started=false; if(access().ok){ sb('NOT SAVING TO CLOUD: '+e.code); if(retries++<5) setTimeout(()=>{ if(uid&&!started&&access().ok) startData(); },6000); } }))); }
 function watchAcct(){ unsubs.push(onSnapshot(docRef('meta','account'), s=>{
   if(!s.exists()){ if(!s.metadata.fromCache) createAccount(); return; }
-  acct=s.data(); if(!acct.phone && auth.currentUser) updateDoc(docRef('meta','account'),{phone:localStorage.getItem('zenta_phone')||auth.currentUser.email||''}).catch(()=>{}); if(access().ok) startData(); render(); }, e=>sb('NOT SAVING TO CLOUD: '+e.code))); }
+  acct=s.data(); if(!acct.phone && auth.currentUser) updateDoc(docRef('meta','account'),{phone:localStorage.getItem('zenta_phone')||auth.currentUser.email||''}).catch(()=>{}); if(access().ok){ startData(); purgeSoon(); } render(); }, e=>sb('NOT SAVING TO CLOUD: '+e.code))); }
 // One free trial per phone number and per mailbox (the rules enforce it with the `trials` collection).
 // A new account claims both keys in one batch. If either was used before, the account is created
 // with noTrial: true and only works once the admin activates a paid month.
@@ -89,7 +89,7 @@ $('signup').onclick = async () => { const ph=$('ph').value.trim().replace(/\s/g,
 $('forgot').onclick = async e => { e.preventDefault(); const m=$('em').value.trim(); if(!m) return toast('Type your email first');
   try{ await sendPasswordResetEmail(auth,m); toast('Reset link sent. Check your email'); }catch(x){ toast(authErr(x)); } };
 onAuthStateChanged(auth, u => {
-  unlocked=false; bad=0; ownerHash=''; settingsReady=false; bizName='';
+  unlocked=false; bad=0; ownerHash=''; settingsReady=false; bizName=''; purged=false;
   unsubs.forEach(f=>f()); unsubs=[]; dataUnsubs.forEach(f=>f()); dataUnsubs=[]; started=false; acct=null;
   if(!u){ uid=null; $('app').style.display='none'; $('login').style.display='flex'; return; }
   uid=u.uid; $('login').style.display='none'; $('app').style.display='block';
@@ -97,6 +97,12 @@ onAuthStateChanged(auth, u => {
   buildNav(); render();
 });
   // ---------- Sheet (bottom form) ----------
+function friendly(e){ const c=(e&&e.code)||''; const m=String((e&&e.message)||'');
+  if(c.includes('permission-denied')||m.includes('permission')) return 'Not allowed. Your trial may have ended, or Zenta needs updating. Reload the app and try again.';
+  if(c.includes('unavailable')||c.includes('network')||c.includes('deadline')) return 'No connection right now. Your entry is saved on this phone and will send when you are online.';
+  if(c.includes('resource-exhausted')) return 'Too many requests. Please wait a minute and try again.';
+  if(c.includes('not-found')) return 'That record was not found. Reload and try again.';
+  return 'Something went wrong. Please try again.'; }
 function sheet(title, fields, onSave, saveLabel='Save'){
   $('sin').innerHTML = `<h2 style="margin-top:0">${title}</h2>` + fields.map(f =>
     `<label>${f.label}</label>` + (f.opts
@@ -110,7 +116,7 @@ function sheet(title, fields, onSave, saveLabel='Save'){
     btn.disabled=true; const lbl=btn.textContent; btn.textContent='Saving…';
     try{ const r=await Promise.race([onSave(v), new Promise(res=>setTimeout(()=>res('slow'),1500))]);
       if(r==='slow'){ toast('Saved on this phone. It will sync when you are online'); closeSheet(); } else if(r!==false) closeSheet();
-    }catch(e){ toast('Error: '+e.message); }
+    }catch(e){ toast(friendly(e)); }
     btn.disabled=false; btn.textContent=lbl;
   };
 }
@@ -156,10 +162,26 @@ function setPin(){
   else sheet('Set a 4-digit PIN',[{k:'p',label:'New PIN (4 digits)',type:'password'},{k:'q',label:'Repeat PIN',type:'password'}], async v=>{
     if(!/^\d{4}$/.test(v.p)) return toast('PIN must be 4 digits'), false; if(v.p!==v.q) return toast('PINs do not match'), false;
     localStorage.setItem(pinKey(), await hash(v.p)); unlocked=true; toast('PIN saved'); render(); }); }
+const expKey=()=>{ const n=new Date(); return 'zenta_exp_'+n.getFullYear()+'-'+(n.getMonth()+1); };
+function expBanner(){ const n=new Date(); if(n.getDate()<22||localStorage.getItem(expKey())) return '';
+  const last=new Date(n.getFullYear(),n.getMonth()-1,1).toLocaleString('en-GB',{month:'long'}), next=new Date(n.getFullYear(),n.getMonth()+1,1).toLocaleString('en-GB',{month:'long'});
+  return `<div class="row" style="border-color:var(--cu,#C4611F);display:block"><b>${last} leaves view on 1 ${next}.</b><br><small>Export it now to keep your own copy. Your records stay stored.</small><div style="margin-top:8px"><button class="sm" onclick="A.expRemind()">Export ${last}</button> <button class="sec sm" onclick="A.expDone()">I have it</button></div></div>`; }
+function expRemind(){ localStorage.setItem(expKey(),'1'); A.per('last'); setTimeout(()=>askOwner(showExport),500); }
+function expDone(){ localStorage.setItem(expKey(),'1'); render(); }
+const KEEP_DAYS=30;
+let purged=false;
+async function purgeOld(){ const now=Date.now(), b=writeBatch(db); let n=0;
+  for(const name of ['sales','expenses','products','customers']){
+    const q=await getDocs(query(col(name),where('deleted','==',true)));
+    q.forEach(d=>{ const t=d.data().delAt; if(t && now-t>KEEP_DAYS*864e5 && n<400){ b.delete(d.ref); n++; } });
+  }
+  if(n) await b.commit(); return n; }
+function purgeSoon(){ if(purged) return; purged=true; setTimeout(()=>purgeOld().catch(()=>{}),4000); }
 function showDeleted(){
+  purgeOld().catch(()=>{}); const now=Date.now();
   const replaced=new Set(S.sales.map(x=>x.editOf).filter(Boolean));   // originals replaced by an edit are not restorable
   const L=[...D.sales.filter(x=>!replaced.has(x.id)).map(x=>({n:'sales',x,t:`Sale: ${x.item} × ${x.qty} · ${K(x.total)}`})),...D.expenses.map(x=>({n:'expenses',x,t:`Expense: ${x.what} · ${K(x.amt)}`})),...(D.products||[]).map(x=>({n:'products',x,t:`Product: ${x.name}`})),...(D.customers||[]).map(x=>({n:'customers',x,t:`Customer: ${x.name}`}))].sort((a,b)=>(b.x.delAt||0)-(a.x.delAt||0));
-  $('sin').innerHTML='<h2 style="margin-top:0">Deleted entries</h2>'+(L.map(r=>`<div class="row"><div>${esc(r.t)}<small>Deleted ${dstr(r.x.delAt||r.x.t)}</small></div><button class="sm" onclick="A.restore('${r.n}','${r.x.id}')">Restore</button></div>`).join('')||'<div class="empty">Nothing deleted.</div>')+'<button class="sec" style="width:100%;margin-top:8px" onclick="A.close()">Close</button>';
+  $('sin').innerHTML='<h2 style="margin-top:0">Deleted entries</h2><p style="color:var(--mute);font-size:14px;margin-bottom:10px">Deleted entries are removed for good after '+KEEP_DAYS+' days. Restore anything you need before then.</p>'+(L.map(r=>{ const left=Math.max(0,KEEP_DAYS-Math.floor((now-(r.x.delAt||now))/864e5)); return `<div class="row"><div>${esc(r.t)}<small>Deleted ${dstr(r.x.delAt||r.x.t)} · removed in ${left} day${left===1?'':'s'}</small></div><button class="sm" onclick="A.restore('${r.n}','${r.x.id}')">Restore</button></div>`; }).join('')||'<div class="empty">Nothing deleted.</div>')+'<button class="sec" style="width:100%;margin-top:8px" onclick="A.close()">Close</button>';
   $('sheet').style.display='flex'; }
 const prodOf = s => S.products.find(x=>x.id===s.pid)||S.products.find(x=>x.name===s.item);
 function delSale(id){ const s=S.sales.find(x=>x.id===id); if(!s) return; if(s.returnedQty>0) return toast('This sale has a return. Delete the return first.'); askOwner(()=>{
@@ -196,15 +218,32 @@ function editSale(id){
     $('f_cid').value=s.cid||''; $('f_mode').value=s.mode||'cash';
     if(s.packs>0) $('sin').insertAdjacentHTML('afterbegin','<p style="color:var(--mute);margin-bottom:10px">This was a pack sale. After editing it is recorded in single pieces.</p>');
   }); }
-function custHistory(id){
+function waLink(c,text){ let n=String(c.phone||'').replace(/[^\d]/g,''); if(n.startsWith('0')) n='260'+n.slice(1); if(n.length<11) n=''; return 'https://wa.me/'+n+'?text='+encodeURIComponent(text); }
+function remindText(c,items){ const first=String(c.name||'').split(' ')[0]||'there', shop=bizName||'your shop';
+  const list=items&&items.length?' for '+items.slice(0,5).map(i=>i.x.item+' × '+(i.x.packs>0?i.x.packs+(i.x.packs>1?' packs':' pack'):i.x.qty)+' ('+K(i.left)+')').join(', ')+(items.length>5?' and more':''):'';
+  return 'Hi '+first+', this is '+shop+'. A friendly reminder: you still owe '+K(c.owed)+list+'. Please pay when you can. Thank you.'; }
+function remindOne(id){ const c=S.customers.find(x=>x.id===id); if(c) window.open(waLink(c,remindText(c,null)),'_blank'); }
+function remindAll(){ const L=S.customers.filter(c=>c.owed>0).sort((a,b)=>b.owed-a.owed);
+  $('sin').innerHTML='<h2 style="margin-top:0">Remind customers who owe</h2><p style="color:var(--mute);font-size:14px;margin-bottom:10px">Tap Remind to open WhatsApp with the message ready. You press send.</p>'+
+   (L.map(c=>`<div class="row"><div>${esc(c.name)}<small>${esc(c.phone||'No phone number')}</small></div><div><span class="amt cr">${K(c.owed)}</span> <button class="sm" onclick="A.remindOne('${c.id}')">Remind</button></div></div>`).join('')||'<div class="empty">Nobody owes you.</div>')+
+   '<button class="sec" style="width:100%;margin-top:8px" onclick="A.close()">Close</button>'; $('sheet').style.display='flex'; }
+const remindBtn = () => { const n=S.customers.filter(c=>c.owed>0).length; return n?`<button class="sec" style="width:100%;margin-bottom:10px" onclick="A.remindAll()">Remind customers who owe (${n})</button>`:''; };
+async function custHistory(id){
   const c=S.customers.find(x=>x.id===id); if(!c) return;
-  const pl=PER.find(p=>p[0]===per)[1];
-  const rows=[...S.sales.filter(x=>x.cid===id&&x.mode==='credit'&&inR(x)).map(x=>({t:x.t,txt:(x.ret?'↩ Return · ':'Nkongole sale · ')+x.item+' × '+Math.abs(x.qty),amt:x.total,cr:true})),
-              ...S.payments.filter(x=>x.cid===id&&inR(x)).map(x=>({t:x.t,txt:'Payment received'+(x.mode?' · '+(ML[x.mode]||x.mode):''),amt:-x.amt}))].sort((a,b)=>b.t-a.t);
-  $('sin').innerHTML=`<h2 style="margin-top:0">${esc(c.name)}</h2><p style="margin-bottom:10px">Owes <b>${K(c.owed)}</b> now</p><p style="color:var(--mute);margin-bottom:10px;font-size:13px">Showing: ${pl}. Change the period on the Sales tab to see older entries.</p>`+
-    (rows.map(r=>`<div class="row"><div>${esc(r.txt)}<small>${dstr(r.t)}</small></div><span class="amt ${r.cr?'cr':''}">${r.amt<0?'−':'+'}${K(Math.abs(r.amt))}</span></div>`).join('')||'<div class="empty">Nothing in this period.</div>')+
-    '<button class="sec" style="width:100%;margin-top:8px" onclick="A.close()">Close</button>';
-  $('sheet').style.display='flex'; }
+  $('sin').innerHTML='<h2 style="margin-top:0">'+esc(c.name)+'</h2><p>Loading…</p>'; $('sheet').style.display='flex';
+  try{
+    const [sq,pq]=await Promise.all([getDocs(query(col('sales'),where('cid','==',id))),getDocs(query(col('payments'),where('cid','==',id)))]);
+    const all=sq.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.deleted&&x.mode==='credit').sort((a,b)=>a.t-b.t);
+    const pays=pq.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.t-b.t);
+    const buys=all.filter(x=>!x.ret); let paid=pays.reduce((n,x)=>n+(+x.amt||0),0)+all.filter(x=>x.ret).reduce((n,x)=>n+Math.abs(+x.total||0),0);
+    const unpaid=[]; buys.forEach(x=>{ let left=x.total; const use=Math.min(paid,left); paid-=use; left-=use; if(left>0.004) unpaid.push({x,left,part:left<x.total-0.004}); });
+    const act=[...all.map(x=>({t:x.t,txt:(x.ret?'↩ Return · ':'Nkongole sale · ')+x.item+' × '+(x.packs>0?x.packs+(x.packs>1?' packs':' pack'):Math.abs(x.qty)),amt:x.total})),...pays.map(x=>({t:x.t,txt:'Payment received'+(x.mode?' · '+(ML[x.mode]||x.mode):''),amt:-x.amt}))].sort((a,b)=>b.t-a.t).slice(0,60);
+    $('sin').innerHTML=`<h2 style="margin-top:0">${esc(c.name)}</h2><p style="margin-bottom:6px">Owes <b>${K(c.owed)}</b> now</p><p style="color:var(--mute);font-size:13px;margin-bottom:10px">All records for this customer, not just this month.</p>`+
+      '<h3 style="margin:8px 0">Still unpaid</h3>'+(unpaid.map(u=>`<div class="row"><div>${esc(u.x.item)} × ${u.x.packs>0?u.x.packs+(u.x.packs>1?' packs':' pack'):u.x.qty}<small>${dstr(u.x.t)}${u.part?' · part-paid':''}</small></div><span class="amt cr">${K(u.left)}</span></div>`).join('')||'<div class="empty">Nothing unpaid.</div>')+
+      '<h3 style="margin:12px 0 8px">All activity</h3>'+(act.map(r=>`<div class="row"><div>${esc(r.txt)}<small>${dstr(r.t)}</small></div><span class="amt ${r.amt>0?'cr':''}">${r.amt<0?'−':'+'}${K(Math.abs(r.amt))}</span></div>`).join('')||'<div class="empty">No records.</div>')+
+      (c.owed>0?`<button style="width:100%;margin-top:8px" onclick="window.open('${waLink(c,remindText(c,unpaid))}','_blank')">Remind on WhatsApp</button>`:'')+'<button class="sec" style="width:100%;margin-top:8px" onclick="A.close()">Close</button>';
+  }catch(e){ $('sin').innerHTML='<h2 style="margin-top:0">'+esc(c.name)+'</h2><p>'+esc(friendly(e))+'</p><button class="sec" style="width:100%" onclick="A.close()">Close</button>'; }
+}
 const restore = (n,id) => { const s=n==='sales'?D.sales.find(x=>x.id===id):null;
   if(s){ const b=writeBatch(db), p=prodOf(s); b.update(docRef('sales',id),{deleted:false,delAt:null});
     if(p) b.update(docRef('products',p.id),{qty:inc(-s.qty)}); if(s.mode==='credit'&&s.cid) b.update(docRef('customers',s.cid),{owed:inc(s.total)}); b.commit(); }
@@ -406,7 +445,7 @@ function addExpense(){
     if(!v.what||!(+v.amt>0)) return toast('Fill in what it was for and an amount above 0'), false;
     await addDoc(col('expenses'),{t:Date.now(),what:v.what,amt:+v.amt}); toast('Expense saved');
   });
-}
+    }
 const packFields = p => [{k:'packPrice',label:'Optional: price of a whole pack/carton (K)',type:'number'},{k:'packSize',label:'Optional: pieces in one pack',type:'number',v:(p&&p.pack)||''}];
 const costOf = v => (+v.packPrice>0&&+v.packSize>0) ? Math.round(+v.packPrice/+v.packSize*1000)/1000 : (+v.cost||0);
 const okCost = (c,p) => !(p>0&&c>p) || confirm('The cost (K'+c+') is higher than the selling price (K'+p+'). Is that the cost of a whole pack? Costs and prices must be for ONE piece. Save anyway?');
@@ -449,7 +488,7 @@ function install(){ if(deferred){ deferred.prompt(); deferred=null; return; }
   const ios=/iphone|ipad|ipod/i.test(navigator.userAgent);
   $('sin').innerHTML='<h2 style="margin-top:0">Install Zenta</h2><p style="margin-bottom:14px">'+(ios?'Tap the <b>Share</b> button in Safari, then <b>Add to Home Screen</b>.':'Open the browser menu (⋮) and tap <b>Install app</b> or <b>Add to Home screen</b>.')+'</p><button class="sec" style="width:100%" onclick="A.close()">Close</button>'; $('sheet').style.display='flex'; }
 const verify=()=>sendEmailVerification(auth.currentUser).then(()=>toast('Verification email sent. Open the link, then sign in again')).catch(e=>toast('Error: '+e.code));
-window.A={unlockO:unlockOwner,lockO:lockOwner,ret:returnSale,go:t=>{tab=t;q='';shown=CAP;render();},more:()=>{shown+=CAP;render();},install,verify,delSale,delAcct:()=>askOwner(deleteAccount),gnav:showGuide,gend:endGuide,guide:()=>showGuide(0),exportMenu:()=>askOwner(showExport),csv:exportCsv,receipt,setBiz,q:v=>{q=v; $('lst').innerHTML=tab==='stock'?pRows():cRows();},editProduct:id=>askOwner(()=>editProduct(id)),editCustomer,log:()=>askOwner(showLog),setPin,deleted:()=>askOwner(showDeleted),setOwner,restore,admin,extend,close:()=>closeSheet(),per:v=>{per=v; shown=CAP; if(access().ok){ started=false; startData(); } render();},addSale,addExpense,addProduct,restock,addCustomer,receive,del,editSale,custHistory,errors:showErrors,out:()=>signOut(auth)};
+window.A={remindAll,remindOne,expRemind,expDone,unlockO:unlockOwner,lockO:lockOwner,ret:returnSale,go:t=>{tab=t;q='';shown=CAP;render();},more:()=>{shown+=CAP;render();},install,verify,delSale,delAcct:()=>askOwner(deleteAccount),gnav:showGuide,gend:endGuide,guide:()=>showGuide(0),exportMenu:()=>askOwner(showExport),csv:exportCsv,receipt,setBiz,q:v=>{q=v; $('lst').innerHTML=tab==='stock'?pRows():cRows();},editProduct:id=>askOwner(()=>editProduct(id)),editCustomer,log:()=>askOwner(showLog),setPin,deleted:()=>askOwner(showDeleted),setOwner,restore,admin,extend,close:()=>closeSheet(),per:v=>{per=v; shown=CAP; if(access().ok){ started=false; startData(); } render();},addSale,addExpense,addProduct,restock,addCustomer,receive,del,editSale,custHistory,errors:showErrors,out:()=>signOut(auth)};
 
 // ---------- Views ----------
 const TI={dash:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/></svg>`,sales:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>`,exp:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h3"/></svg>`,stock:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>`,cust:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0"/><path d="M16 4.5a3.5 3.5 0 010 7M18 14a6.5 6.5 0 013.5 6"/></svg>`,more:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>`};
@@ -471,7 +510,7 @@ function render(){
   if(ac.ok) sb(ac.paid?`Subscribed · ${ac.left} days left`:`Free trial · ${ac.left} days left`);
   if(ac.ok && !localStorage.getItem('zenta_guide_'+uid) && $('guide').style.display!=='block') showGuide(0);
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.t===tab));
-  const tSales=S.sales.filter(inR), tExp=S.expenses.filter(inR), pl=PER.find(p=>p[0]===per)[1], noCost=S.products.filter(p=>!(p.cost>0)).length, badCost=S.products.filter(p=>p.price>0&&p.cost>p.price).length, negStock=S.products.filter(p=>p.qty<0).length, negBanner=negStock?`<div class="row" onclick="A.go('stock')" style="border-color:var(--red)"><span>⚠️ ${negStock} product(s) show stock below zero (more sold than recorded). Add stock to correct it.</span></div>`:'', banner=negBanner+(isUnlocked()&&(noCost+badCost)?`<div class="row" onclick="A.go('stock')" style="border-color:var(--cu,#C4611F)"><span>⚠️ ${noCost?noCost+' product(s) have no cost price. ':''}${badCost?badCost+' have a cost above the selling price. ':''}Profit may be wrong. Tap to fix.</span></div>`:'');
+  const tSales=S.sales.filter(inR), tExp=S.expenses.filter(inR), pl=PER.find(p=>p[0]===per)[1], noCost=S.products.filter(p=>!(p.cost>0)).length, badCost=S.products.filter(p=>p.price>0&&p.cost>p.price).length, negStock=S.products.filter(p=>p.qty<0).length, negBanner=negStock?`<div class="row" onclick="A.go('stock')" style="border-color:var(--red)"><span>⚠️ ${negStock} product(s) show stock below zero (more sold than recorded). Add stock to correct it.</span></div>`:'', banner=negBanner+expBanner()+(isUnlocked()&&(noCost+badCost)?`<div class="row" onclick="A.go('stock')" style="border-color:var(--cu,#C4611F)"><span>⚠️ ${noCost?noCost+' product(s) have no cost price. ':''}${badCost?badCost+' have a cost above the selling price. ':''}Profit may be wrong. Tap to fix.</span></div>`:'');
   const cogs=s=>(+s.qty||0)*(s.cost!==undefined?s.cost:((S.products.find(p=>p.name===s.item)||{}).cost||0)), cg=sum(tSales,cogs), sales=sum(tSales,s=>s.total), exp=sum(tExp,e=>e.amt), owed=sum(S.customers,c=>c.owed), stockV=sum(S.products,p=>p.qty*p.cost);
   const low=S.products.filter(p=>p.qty<=(p.low??3));
   const titles={dash:'Today',sales:'Sales',exp:'Expenses',stock:'Stock',cust:'Customers & Nkongole',more:'Cash flow & more'};
@@ -484,7 +523,7 @@ function render(){
   if(tab==='sales') h=perSel()+list(tSales.slice(0,shown),saleRow,'No sales in this period.')+moreBtn(tSales.length)+fab('addSale','Sale');
   if(tab==='exp') h=perSel()+list(tExp.slice(0,shown),e=>`<div class="row"><div>${esc(e.what)}<small>${dstr(e.t)}</small></div><div><span class="amt neg">${K(e.amt)}</span> <button class="sec sm" aria-label="Delete expense" onclick="A.del('expenses','${e.id}')" aria-label="Delete"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></div>`,'No expenses yet.')+moreBtn(tExp.length)+fab('addExpense','Expense');
   if(tab==='stock') h=`<input id="q" placeholder="Search products" value="${esc(q)}" oninput="A.q(this.value)"><div id="lst">${pRows()}</div>`+fab('addProduct','Product');
-  if(tab==='cust') h=`<input id="q" placeholder="Search customers" value="${esc(q)}" oninput="A.q(this.value)"><div id="lst">${cRows()}</div>`+fab('addCustomer','Customer');
+  if(tab==='cust') h=`${remindBtn()}<input id="q" placeholder="Search customers" value="${esc(q)}" oninput="A.q(this.value)"><div id="lst">${cRows()}</div>`+fab('addCustomer','Customer');
   if(tab==='more'){ const by={}, prod={}, pp={}; tSales.forEach(x=>{by[x.mode||'cash']=(by[x.mode||'cash']||0)+x.total; prod[x.item]=(prod[x.item]||0)+x.total; const o=pp[x.item]||(pp[x.item]={q:0,rev:0,pr:0}); o.q+=(+x.qty||0); o.rev+=x.total; o.pr+=x.total-cogs(x);});
     const cin=sum(tSales.filter(x=>x.mode!=='credit'),x=>x.total)+sum(S.payments.filter(inR),x=>x.amt);
     const rows=o=>Object.entries(o).sort((p,q)=>q[1]-p[1]).slice(0,6).map(([k,v])=>`<div class="row"><span>${esc(ML[k]||k)}</span><span class="amt">${K(v)}</span></div>`).join('')||'<div class="empty">Nothing yet.</div>';
