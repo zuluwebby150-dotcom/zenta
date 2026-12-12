@@ -168,6 +168,37 @@ function expBanner(){ const n=new Date(); if(n.getDate()<22||localStorage.getIte
   return `<div class="row" style="border-color:var(--cu,#C4611F);display:block"><b>${last} leaves view on 1 ${next}.</b><br><small>Export it now to keep your own copy. Your records stay stored.</small><div style="margin-top:8px"><button class="sm" onclick="A.expRemind()">Export ${last}</button> <button class="sec sm" onclick="A.expDone()">I have it</button></div></div>`; }
 function expRemind(){ localStorage.setItem(expKey(),'1'); A.per('last'); setTimeout(()=>askOwner(showExport),500); }
 function expDone(){ localStorage.setItem(expKey(),'1'); render(); }
+// ---------- weekly stock check ----------
+const scKey='zenta_sc_last'; let scCounts={}, scDiffs=[];
+const scBanner = () => { if(S.products.length<5) return ''; const last=+localStorage.getItem(scKey)||0; if(last&&(Date.now()-last)/864e5<7) return '';
+  return '<div class="row" style="display:block"><b>Weekly stock check</b><br><small>Count a few fast-selling items on the shelf and compare with Zenta. It shows missing stock early.</small><div style="margin-top:8px"><button class="sm" onclick="A.stockCheck()">Start stock check</button> <button class="sec sm" onclick="A.scSnooze()">Later</button></div></div>'; };
+function scSnooze(){ localStorage.setItem(scKey,String(Date.now()-4*864e5)); render(); }
+function stockCheck(){ askOwner(scForm); }
+function scForm(){
+  const L=[...S.products].sort((a,b)=>a.name.localeCompare(b.name)).slice(0,300);
+  $('sin').innerHTML='<h2 style="margin-top:0">Stock check</h2><p style="color:var(--mute);font-size:14px;margin-bottom:8px">Count what is on the shelf. Type the real number for the items you counted, and leave the rest blank.</p><input id="scQ" placeholder="Search products" oninput="A.scFilter(this.value)">'+
+    (L.map(p=>'<div class="row" data-n="'+esc(p.name.toLowerCase())+'"><div>'+esc(p.name)+'<small>Zenta says '+p.qty+'</small></div><input type="number" inputmode="decimal" id="sc_'+p.id+'" placeholder="Counted" style="width:100px;margin:0"></div>').join('')||'<div class="empty">No products yet.</div>')+
+    '<button style="width:100%;margin-top:10px" onclick="A.scCompare()">Compare</button><button class="sec" style="width:100%;margin-top:8px" onclick="A.close()">Close</button>';
+  L.forEach(p=>{ if(scCounts[p.id]!==undefined) $('sc_'+p.id).value=scCounts[p.id]; }); $('sheet').style.display='flex'; }
+function scFilter(v){ const q=v.toLowerCase(); document.querySelectorAll('#sin [data-n]').forEach(r=>{ r.style.display=r.dataset.n.includes(q)?'':'none'; }); }
+function scCompare(){
+  scCounts={}; scDiffs=[];
+  S.products.forEach(p=>{ const el=$('sc_'+p.id); if(!el||el.value==='') return; const c=+el.value; if(!(c>=0)) return; scCounts[p.id]=el.value; scDiffs.push({p,c,d:Math.round((c-p.qty)*1000)/1000}); });
+  if(!scDiffs.length) return toast('Type at least one counted number');
+  const off=scDiffs.filter(x=>x.d!==0), same=scDiffs.length-off.length, lost=off.filter(x=>x.d<0).reduce((n,x)=>n+(-x.d)*(x.p.cost||0),0);
+  $('sin').innerHTML='<h2 style="margin-top:0">Stock check result</h2><p style="margin-bottom:8px">'+scDiffs.length+' counted · <b>'+same+' match</b> · <b style="color:'+(off.length?'var(--red)':'inherit')+'">'+off.length+' different</b></p>'+
+    (lost>0?'<p style="color:var(--red);margin-bottom:8px">Missing stock is worth about '+K(Math.round(lost*100)/100)+' at cost.</p>':'')+
+    (off.map(x=>'<div class="row"><div>'+esc(x.p.name)+'<small>Zenta '+x.p.qty+' · counted '+x.c+'</small></div><span class="amt '+(x.d<0?'neg':'')+'">'+(x.d>0?'+':'')+x.d+'</span></div>').join('')||'<div class="empty">Everything you counted matches.</div>')+
+    (off.length?'<button style="width:100%;margin-top:10px" onclick="A.scApply()">Update stock to my counts</button>':'<button style="width:100%;margin-top:10px" onclick="A.scApply()">Done</button>')+'<button class="sec" style="width:100%;margin-top:8px" onclick="A.stockCheckBack()">Back</button>'; }
+async function scApply(){
+  const off=scDiffs.filter(x=>x.d!==0); localStorage.setItem(scKey,String(Date.now()));
+  if(!off.length){ toast('All counted items match'); scCounts={}; closeSheet(); render(); return; }
+  try{ const now=Date.now();
+    for(let i=0;i<off.length;i+=100){ const b=writeBatch(db);
+      off.slice(i,i+100).forEach((x,j)=>{ b.update(docRef('products',x.p.id),{qty:x.c}); b.set(doc(col('stocklog')),{t:now+i+j,name:x.p.name,txt:'Stock check: '+x.p.qty+' → '+x.c+(x.d<0?' ('+(-x.d)+' missing)':' ('+x.d+' extra)')}); });
+      await Promise.race([b.commit(),new Promise(res=>setTimeout(res,4000))]); }
+    scCounts={}; scDiffs=[]; toast('Stock updated to your counts'); closeSheet(); render();
+  }catch(e){ toast(friendly(e)); } }
 // ---------- import a product list ----------
 let impRows=[], impText='';
 const impHint = () => S.products.length<5 ? '<div class="row" style="display:block"><b>Setting up your shop?</b><br><small>Import your whole product list in one go, instead of typing each one.</small><div style="margin-top:8px"><button class="sm" onclick="A.importList()">Import products</button></div></div>' : '';
@@ -182,7 +213,7 @@ function parseImport(txt){
     if(why) bad.push('Line '+(i+1)+': '+why+' ('+ln.slice(0,40)+')'); else rows.push({name,qty,cost,price,pack:pack||0});
   });
   return {rows,bad};
-}
+    }
 function importForm(){
   $('sin').innerHTML='<h2 style="margin-top:0">Import products</h2><p style="color:var(--mute);font-size:14px;margin-bottom:8px">One product per line:<br><b>Name, Quantity, Cost of one piece, Selling price of one piece</b><br>and, if you like, Pieces in a pack.</p><p style="font-size:13px;color:var(--mute);margin-bottom:8px">Example:<br>Bread, 24, 9, 12<br>Eggs, 60, 1, 1.5, 30</p><textarea id="impTxt" placeholder="Paste your list here" style="width:100%;min-height:150px;font:15px/1.4 monospace;border:1px solid var(--line);border-radius:14px;padding:12px;background:#fff;color:inherit"></textarea><p style="margin:8px 0;font-size:13px;color:var(--mute)">From Excel: copy the cells and paste them here, or save the sheet as CSV and choose the file.</p><input type="file" id="impFile" accept=".csv,.txt,text/csv,text/plain" onchange="A.impFile(this)"><button style="width:100%;margin-top:10px" onclick="A.impPreview()">Check my list</button><button class="sec" style="width:100%;margin-top:8px" onclick="A.close()">Close</button>';
   $('impTxt').value=impText; $('sheet').style.display='flex'; }
@@ -216,8 +247,8 @@ async function purgeOld(){ const now=Date.now(), b=writeBatch(db); let n=0;
   for(const name of ['sales','expenses','products','customers']){
     const q=await getDocs(query(col(name),where('deleted','==',true)));
     q.forEach(d=>{ const t=d.data().delAt; if(t && now-t>KEEP_DAYS*864e5 && n<400){ b.delete(d.ref); n++; } });
-    }
-                          if(n) await b.commit(); return n; }
+  }
+  if(n) await b.commit(); return n; }
 function purgeSoon(){ if(purged) return; purged=true; setTimeout(()=>purgeOld().catch(()=>{}),4000); }
 function showDeleted(){
   purgeOld().catch(()=>{}); const now=Date.now();
@@ -285,7 +316,7 @@ async function custHistory(id){
       '<h3 style="margin:12px 0 8px">All activity</h3>'+(act.map(r=>`<div class="row"><div>${esc(r.txt)}<small>${dstr(r.t)}</small></div><span class="amt ${r.amt>0?'cr':''}">${r.amt<0?'−':'+'}${K(Math.abs(r.amt))}</span></div>`).join('')||'<div class="empty">No records.</div>')+
       (c.owed>0?`<button style="width:100%;margin-top:8px" onclick="window.open('${waLink(c,remindText(c,unpaid))}','_blank')">Remind on WhatsApp</button>`:'')+'<button class="sec" style="width:100%;margin-top:8px" onclick="A.close()">Close</button>';
   }catch(e){ $('sin').innerHTML='<h2 style="margin-top:0">'+esc(c.name)+'</h2><p>'+esc(friendly(e))+'</p><button class="sec" style="width:100%" onclick="A.close()">Close</button>'; }
-}
+        }
 const restore = (n,id) => { const s=n==='sales'?D.sales.find(x=>x.id===id):null;
   if(s){ const b=writeBatch(db), p=prodOf(s); b.update(docRef('sales',id),{deleted:false,delAt:null});
     if(p) b.update(docRef('products',p.id),{qty:inc(-s.qty)}); if(s.mode==='credit'&&s.cid) b.update(docRef('customers',s.cid),{owed:inc(s.total)}); b.commit(); }
@@ -501,9 +532,13 @@ function addProduct(){
 function restock(id){
   const p=S.products.find(x=>x.id===id), f=[{k:'n',label:'Pieces received',type:'number'}];
   if(p.pack>0) f.push({k:'packs',label:'Or packs received (1 pack = '+p.pack+' pieces)',type:'number'});
+  f.push({k:'cost',label:'What did ONE piece cost this time? (K). Leave it if the price did not change',type:'number',v:p.cost});
   sheet('Add stock: '+esc(p.name),f, async v=>{
     const n=(+v.n||0)+(+v.packs||0)*(p.pack||0); if(!(n>0)) return toast('Enter a quantity above 0'), false;
-    const b=writeBatch(db); b.update(docRef('products',id),{qty:inc(n)}); b.set(doc(col('stocklog')),{t:Date.now(),name:p.name,txt:'Received +'+n}); await b.commit(); toast('Stock updated'); });
+    const nc=v.cost===''?p.cost:+v.cost; if(!(nc>=0)) return toast('Cost must be a number'), false;
+    const oldQ=Math.max(0,+p.qty||0), avg=(p.cost>0&&oldQ>0)?Math.round((oldQ*p.cost+n*nc)/(oldQ+n)*1000)/1000:nc;
+    const b=writeBatch(db); b.update(docRef('products',id),{qty:inc(n),cost:avg});
+    b.set(doc(col('stocklog')),{t:Date.now(),name:p.name,txt:'Received +'+n+(avg!==p.cost?' · cost K'+p.cost+' → K'+avg+' (average)':'')}); await b.commit(); toast('Stock updated'); });
 }
 function addCustomer(){
   sheet('New customer',[{k:'name',label:'Name'},{k:'phone',label:'Phone',type:'tel'}], async v=>{
@@ -521,7 +556,7 @@ function receive(id){
     toast(a<c.owed?'Part-payment recorded. Still owes '+K(r2(c.owed-a)):'Fully paid');
   },'Record payment');
   chipify('f_mode');
-    }
+}
 function del(name,id){ askOwner(()=>{ if(confirm('Move this entry to Deleted? You can restore it later.')) updateDoc(docRef(name,id),{deleted:true,delAt:Date.now()}); }); }
 let deferred=null; addEventListener('beforeinstallprompt',e=>{ e.preventDefault(); deferred=e; });
 const standalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone;
@@ -530,7 +565,7 @@ function install(){ if(deferred){ deferred.prompt(); deferred=null; return; }
   const ios=/iphone|ipad|ipod/i.test(navigator.userAgent);
   $('sin').innerHTML='<h2 style="margin-top:0">Install Zenta</h2><p style="margin-bottom:14px">'+(ios?'Tap the <b>Share</b> button in Safari, then <b>Add to Home Screen</b>.':'Open the browser menu (⋮) and tap <b>Install app</b> or <b>Add to Home screen</b>.')+'</p><button class="sec" style="width:100%" onclick="A.close()">Close</button>'; $('sheet').style.display='flex'; }
 const verify=()=>sendEmailVerification(auth.currentUser).then(()=>toast('Verification email sent. Open the link, then sign in again')).catch(e=>toast('Error: '+e.code));
-window.A={importList,importForm,impPreview,impGo,impFile,remindAll,remindOne,expRemind,expDone,unlockO:unlockOwner,lockO:lockOwner,ret:returnSale,go:t=>{tab=t;q='';shown=CAP;render();},more:()=>{shown+=CAP;render();},install,verify,delSale,delAcct:()=>askOwner(deleteAccount),gnav:showGuide,gend:endGuide,guide:()=>showGuide(0),exportMenu:()=>askOwner(showExport),csv:exportCsv,receipt,setBiz,q:v=>{q=v; $('lst').innerHTML=tab==='stock'?pRows():cRows();},editProduct:id=>askOwner(()=>editProduct(id)),editCustomer,log:()=>askOwner(showLog),setPin,deleted:()=>askOwner(showDeleted),setOwner,restore,admin,extend,close:()=>closeSheet(),per:v=>{per=v; shown=CAP; if(access().ok){ started=false; startData(); } render();},addSale,addExpense,addProduct,restock,addCustomer,receive,del,editSale,custHistory,errors:showErrors,out:()=>signOut(auth)};
+window.A={stockCheck,stockCheckBack:scForm,scFilter,scCompare,scApply,scSnooze,importList,importForm,impPreview,impGo,impFile,remindAll,remindOne,expRemind,expDone,unlockO:unlockOwner,lockO:lockOwner,ret:returnSale,go:t=>{tab=t;q='';shown=CAP;render();},more:()=>{shown+=CAP;render();},install,verify,delSale,delAcct:()=>askOwner(deleteAccount),gnav:showGuide,gend:endGuide,guide:()=>showGuide(0),exportMenu:()=>askOwner(showExport),csv:exportCsv,receipt,setBiz,q:v=>{q=v; $('lst').innerHTML=tab==='stock'?pRows():cRows();},editProduct:id=>askOwner(()=>editProduct(id)),editCustomer,log:()=>askOwner(showLog),setPin,deleted:()=>askOwner(showDeleted),setOwner,restore,admin,extend,close:()=>closeSheet(),per:v=>{per=v; shown=CAP; if(access().ok){ started=false; startData(); } render();},addSale,addExpense,addProduct,restock,addCustomer,receive,del,editSale,custHistory,errors:showErrors,out:()=>signOut(auth)};
 
 // ---------- Views ----------
 const TI={dash:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/></svg>`,sales:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>`,exp:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h3"/></svg>`,stock:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>`,cust:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0"/><path d="M16 4.5a3.5 3.5 0 010 7M18 14a6.5 6.5 0 013.5 6"/></svg>`,more:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>`};
@@ -552,7 +587,7 @@ function render(){
   if(ac.ok) sb(ac.paid?`Subscribed · ${ac.left} days left`:`Free trial · ${ac.left} days left`);
   if(ac.ok && !localStorage.getItem('zenta_guide_'+uid) && $('guide').style.display!=='block') showGuide(0);
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.t===tab));
-  const tSales=S.sales.filter(inR), tExp=S.expenses.filter(inR), pl=PER.find(p=>p[0]===per)[1], noCost=S.products.filter(p=>!(p.cost>0)).length, badCost=S.products.filter(p=>p.price>0&&p.cost>p.price).length, negStock=S.products.filter(p=>p.qty<0).length, negBanner=negStock?`<div class="row" onclick="A.go('stock')" style="border-color:var(--red)"><span>⚠️ ${negStock} product(s) show stock below zero (more sold than recorded). Add stock to correct it.</span></div>`:'', banner=negBanner+expBanner()+(isUnlocked()&&(noCost+badCost)?`<div class="row" onclick="A.go('stock')" style="border-color:var(--cu,#C4611F)"><span>⚠️ ${noCost?noCost+' product(s) have no cost price. ':''}${badCost?badCost+' have a cost above the selling price. ':''}Profit may be wrong. Tap to fix.</span></div>`:'');
+  const tSales=S.sales.filter(inR), tExp=S.expenses.filter(inR), pl=PER.find(p=>p[0]===per)[1], noCost=S.products.filter(p=>!(p.cost>0)).length, badCost=S.products.filter(p=>p.price>0&&p.cost>p.price).length, negStock=S.products.filter(p=>p.qty<0).length, negBanner=negStock?`<div class="row" onclick="A.go('stock')" style="border-color:var(--red)"><span>⚠️ ${negStock} product(s) show stock below zero (more sold than recorded). Add stock to correct it.</span></div>`:'', banner=negBanner+expBanner()+scBanner()+(isUnlocked()&&(noCost+badCost)?`<div class="row" onclick="A.go('stock')" style="border-color:var(--cu,#C4611F)"><span>⚠️ ${noCost?noCost+' product(s) have no cost price. ':''}${badCost?badCost+' have a cost above the selling price. ':''}Profit may be wrong. Tap to fix.</span></div>`:'');
   const cogs=s=>(+s.qty||0)*(s.cost!==undefined?s.cost:((S.products.find(p=>p.name===s.item)||{}).cost||0)), cg=sum(tSales,cogs), sales=sum(tSales,s=>s.total), exp=sum(tExp,e=>e.amt), owed=sum(S.customers,c=>c.owed), stockV=sum(S.products,p=>p.qty*p.cost);
   const low=S.products.filter(p=>p.qty<=(p.low??3));
   const titles={dash:'Today',sales:'Sales',exp:'Expenses',stock:'Stock',cust:'Customers & Nkongole',more:'Cash flow & more'};
@@ -577,7 +612,7 @@ function render(){
     <div class="stat"><small>Profit</small><b>${V(sales-cg-exp)}</b></div><div class="stat"><small>Cash in − out</small><b>${V(cin-exp)}</b></div></div>
     <h2>Sales by payment method</h2>${rows(by)}<h2>Products: sold and profit</h2>${ppRows}
     <p style="color:var(--mute);margin:4px 0 0;font-size:13px">Cash in = paid sales + Nkongole payments received. Subscription: K${PRICE}/month.</p>
-    <h2>Business</h2><div class="mgroup">${item('A.setBiz()','<path d="M3 9l1-5h16l1 5M4 9v11h16V9M9 20v-6h6v6"/>','Business name',bizName?esc(bizName):'Shown on receipts')}${item('A.importList()','<path d="M12 21V9M7 14l5-5 5 5M4 4h16"/>','Import products','Paste or upload your product list')}${item('A.exportMenu()','<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>','Export to Excel','Sales, expenses, stock (CSV)')}${item('A.log()','<path d="M12 8v5l3 2"/><circle cx="12" cy="12" r="9"/>','Stock changes','History of edits and restocks')}${item('A.deleted()','<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>','Deleted entries',nDel+' item'+(nDel===1?'':'s')+' you can restore')}</div>
+    <h2>Business</h2><div class="mgroup">${item('A.setBiz()','<path d="M3 9l1-5h16l1 5M4 9v11h16V9M9 20v-6h6v6"/>','Business name',bizName?esc(bizName):'Shown on receipts')}${item('A.importList()','<path d="M12 21V9M7 14l5-5 5 5M4 4h16"/>','Import products','Paste or upload your product list')}${item('A.exportMenu()','<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>','Export to Excel','Sales, expenses, stock (CSV)')}${item('A.stockCheck()','<path d="M9 11l3 3 8-8M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V7a2 2 0 012-2h9"/>','Stock check','Count the shelf and compare with Zenta')}${item('A.log()','<path d="M12 8v5l3 2"/><circle cx="12" cy="12" r="9"/>','Stock changes','History of edits and restocks')}${item('A.deleted()','<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>','Deleted entries',nDel+' item'+(nDel===1?'':'s')+' you can restore')}</div>
     <h2>Security</h2><div class="mgroup">${item('A.setPin()','<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/>','App PIN',localStorage.getItem(pinKey())?'On · tap to turn off':'Lock this phone with 4 digits')}${item('A.setOwner()','<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/>','Owner PIN',ownerHash?'On · tap to change or turn off':'Only you can edit or delete')}</div>
     <h2>Help</h2><div class="mgroup">${item('A.guide()','<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-.9.6-1.5 1-1.5 2M12 17h.01"/>','How to use Zenta','Quick walkthrough')}${isAdmin()?item('A.admin()','<path d="M3 17l6-6 4 4 8-8"/>','Admin: subscribers','')+item('A.errors()','<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L2.4 18a2 2 0 001.7 3h15.8a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/>','Admin: app errors',''):''}</div>
     <div class="mgroup" style="margin-top:18px">${item('A.out()','<path d="M9 4H5v16h4M16 8l4 4-4 4M20 12H9"/>','Sign out','')}</div>
