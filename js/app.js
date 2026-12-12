@@ -96,7 +96,7 @@ onAuthStateChanged(auth, u => {
   watchAcct(); watchSettings();
   buildNav(); render();
 });
-  // ---------- Sheet (bottom form) ----------
+// ---------- Sheet (bottom form) ----------
 function friendly(e){ const c=(e&&e.code)||''; const m=String((e&&e.message)||'');
   if(c.includes('permission-denied')||m.includes('permission')) return 'Not allowed. Your trial may have ended, or Zenta needs updating. Reload the app and try again.';
   if(c.includes('unavailable')||c.includes('network')||c.includes('deadline')) return 'No connection right now. Your entry is saved on this phone and will send when you are online.';
@@ -168,14 +168,56 @@ function expBanner(){ const n=new Date(); if(n.getDate()<22||localStorage.getIte
   return `<div class="row" style="border-color:var(--cu,#C4611F);display:block"><b>${last} leaves view on 1 ${next}.</b><br><small>Export it now to keep your own copy. Your records stay stored.</small><div style="margin-top:8px"><button class="sm" onclick="A.expRemind()">Export ${last}</button> <button class="sec sm" onclick="A.expDone()">I have it</button></div></div>`; }
 function expRemind(){ localStorage.setItem(expKey(),'1'); A.per('last'); setTimeout(()=>askOwner(showExport),500); }
 function expDone(){ localStorage.setItem(expKey(),'1'); render(); }
+// ---------- import a product list ----------
+let impRows=[], impText='';
+const impHint = () => S.products.length<5 ? '<div class="row" style="display:block"><b>Setting up your shop?</b><br><small>Import your whole product list in one go, instead of typing each one.</small><div style="margin-top:8px"><button class="sm" onclick="A.importList()">Import products</button></div></div>' : '';
+function parseImport(txt){
+  const rows=[], bad=[]; const num=x=>{ const v=parseFloat(String(x==null?'':x).replace(/[^\d.\-]/g,'')); return Number.isFinite(v)?v:null; };
+  const lines=txt.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  lines.forEach((ln,i)=>{
+    const p=ln.split(/\t|;|,/).map(x=>x.replace(/^"|"$/g,'').trim());
+    if(i===0 && p.length>1 && num(p[1])===null && /[a-z]/i.test(p[1])) return;
+    const name=p[0], qty=num(p[1]), cost=num(p[2]), price=num(p[3]), pack=p[4]?num(p[4]):0;
+    const why=!name?'no name':name.length>120?'name too long':(qty===null||qty<0||qty>1000000)?'quantity must be a number':(cost===null||cost<0||cost>1000000)?'cost must be a number':(price===null||price<0||price>1000000)?'selling price must be a number':(pack===null||pack<0||pack>100000)?'pack size must be a number':'';
+    if(why) bad.push('Line '+(i+1)+': '+why+' ('+ln.slice(0,40)+')'); else rows.push({name,qty,cost,price,pack:pack||0});
+  });
+  return {rows,bad};
+}
+function importForm(){
+  $('sin').innerHTML='<h2 style="margin-top:0">Import products</h2><p style="color:var(--mute);font-size:14px;margin-bottom:8px">One product per line:<br><b>Name, Quantity, Cost of one piece, Selling price of one piece</b><br>and, if you like, Pieces in a pack.</p><p style="font-size:13px;color:var(--mute);margin-bottom:8px">Example:<br>Bread, 24, 9, 12<br>Eggs, 60, 1, 1.5, 30</p><textarea id="impTxt" placeholder="Paste your list here" style="width:100%;min-height:150px;font:15px/1.4 monospace;border:1px solid var(--line);border-radius:14px;padding:12px;background:#fff;color:inherit"></textarea><p style="margin:8px 0;font-size:13px;color:var(--mute)">From Excel: copy the cells and paste them here, or save the sheet as CSV and choose the file.</p><input type="file" id="impFile" accept=".csv,.txt,text/csv,text/plain" onchange="A.impFile(this)"><button style="width:100%;margin-top:10px" onclick="A.impPreview()">Check my list</button><button class="sec" style="width:100%;margin-top:8px" onclick="A.close()">Close</button>';
+  $('impTxt').value=impText; $('sheet').style.display='flex'; }
+function importList(){ askOwner(importForm); }
+function impFile(el){ const f=el.files&&el.files[0]; if(!f) return; const r=new FileReader(); r.onload=()=>{ $('impTxt').value=String(r.result||''); }; r.readAsText(f); }
+function impPreview(){
+  impText=$('impTxt').value; const {rows,bad}=parseImport(impText);
+  const have=new Set(S.products.map(p=>p.name.trim().toLowerCase())), seen=new Set(); let dups=0; impRows=[];
+  rows.forEach(r=>{ const k=r.name.toLowerCase(); if(have.has(k)||seen.has(k)){ dups++; return; } seen.add(k); impRows.push(r); });
+  const warn=impRows.filter(r=>r.price>0&&r.cost>r.price).length, tooMany=impRows.length>300;
+  $('sin').innerHTML='<h2 style="margin-top:0">Check your list</h2><p style="margin-bottom:8px"><b>'+impRows.length+'</b> products will be added.</p>'+
+    (dups?'<p style="font-size:14px;color:var(--mute)">'+dups+' skipped: already in your stock, or repeated in the list.</p>':'')+
+    (warn?'<p style="font-size:14px;color:var(--cu)">'+warn+' have a cost above the selling price. Costs and prices must be for ONE piece.</p>':'')+
+    (tooMany?'<p style="font-size:14px;color:var(--red)">Up to 300 products at a time. Please split your list.</p>':'')+
+    (bad.length?'<p style="font-size:14px;color:var(--red);margin-top:6px">'+bad.length+' line(s) have a problem and will be skipped:</p>'+bad.slice(0,5).map(x=>'<small>'+esc(x)+'</small><br>').join(''):'')+
+    '<div style="margin-top:8px">'+impRows.slice(0,5).map(r=>'<div class="row"><div>'+esc(r.name)+'<small>Cost '+K(r.cost)+' · Sells '+K(r.price)+(r.pack?' · '+r.pack+' per pack':'')+'</small></div><span class="amt">'+r.qty+'</span></div>').join('')+(impRows.length>5?'<small>and '+(impRows.length-5)+' more</small>':'')+'</div>'+
+    (impRows.length&&!tooMany?'<button style="width:100%;margin-top:10px" onclick="A.impGo()">Add '+impRows.length+' products</button>':'')+
+    '<button class="sec" style="width:100%;margin-top:8px" onclick="A.importForm()">Back</button>'; }
+async function impGo(){
+  const rows=impRows; if(!rows.length||rows.length>300) return; let slow=false;
+  try{ const now=Date.now();
+    for(let i=0;i<rows.length;i+=200){ const b=writeBatch(db);
+      rows.slice(i,i+200).forEach((r,j)=>b.set(doc(col('products')),{t:now+i+j,name:r.name,qty:r.qty,cost:r.cost,price:r.price,pack:r.pack}));
+      if(i+200>=rows.length) b.set(doc(col('stocklog')),{t:now,name:'Import',txt:'Imported '+rows.length+' products'});
+      const r=await Promise.race([b.commit(),new Promise(res=>setTimeout(()=>res('slow'),4000))]); if(r==='slow') slow=true; }
+    impRows=[]; impText=''; toast(slow?rows.length+' products saved on this phone. They will sync when you are online.':rows.length+' products added'); closeSheet();
+  }catch(e){ toast(friendly(e)); } }
 const KEEP_DAYS=30;
 let purged=false;
 async function purgeOld(){ const now=Date.now(), b=writeBatch(db); let n=0;
   for(const name of ['sales','expenses','products','customers']){
     const q=await getDocs(query(col(name),where('deleted','==',true)));
     q.forEach(d=>{ const t=d.data().delAt; if(t && now-t>KEEP_DAYS*864e5 && n<400){ b.delete(d.ref); n++; } });
-  }
-  if(n) await b.commit(); return n; }
+    }
+                          if(n) await b.commit(); return n; }
 function purgeSoon(){ if(purged) return; purged=true; setTimeout(()=>purgeOld().catch(()=>{}),4000); }
 function showDeleted(){
   purgeOld().catch(()=>{}); const now=Date.now();
@@ -445,7 +487,7 @@ function addExpense(){
     if(!v.what||!(+v.amt>0)) return toast('Fill in what it was for and an amount above 0'), false;
     await addDoc(col('expenses'),{t:Date.now(),what:v.what,amt:+v.amt}); toast('Expense saved');
   });
-    }
+}
 const packFields = p => [{k:'packPrice',label:'Optional: price of a whole pack/carton (K)',type:'number'},{k:'packSize',label:'Optional: pieces in one pack',type:'number',v:(p&&p.pack)||''}];
 const costOf = v => (+v.packPrice>0&&+v.packSize>0) ? Math.round(+v.packPrice/+v.packSize*1000)/1000 : (+v.cost||0);
 const okCost = (c,p) => !(p>0&&c>p) || confirm('The cost (K'+c+') is higher than the selling price (K'+p+'). Is that the cost of a whole pack? Costs and prices must be for ONE piece. Save anyway?');
@@ -479,7 +521,7 @@ function receive(id){
     toast(a<c.owed?'Part-payment recorded. Still owes '+K(r2(c.owed-a)):'Fully paid');
   },'Record payment');
   chipify('f_mode');
-}
+    }
 function del(name,id){ askOwner(()=>{ if(confirm('Move this entry to Deleted? You can restore it later.')) updateDoc(docRef(name,id),{deleted:true,delAt:Date.now()}); }); }
 let deferred=null; addEventListener('beforeinstallprompt',e=>{ e.preventDefault(); deferred=e; });
 const standalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone;
@@ -488,7 +530,7 @@ function install(){ if(deferred){ deferred.prompt(); deferred=null; return; }
   const ios=/iphone|ipad|ipod/i.test(navigator.userAgent);
   $('sin').innerHTML='<h2 style="margin-top:0">Install Zenta</h2><p style="margin-bottom:14px">'+(ios?'Tap the <b>Share</b> button in Safari, then <b>Add to Home Screen</b>.':'Open the browser menu (⋮) and tap <b>Install app</b> or <b>Add to Home screen</b>.')+'</p><button class="sec" style="width:100%" onclick="A.close()">Close</button>'; $('sheet').style.display='flex'; }
 const verify=()=>sendEmailVerification(auth.currentUser).then(()=>toast('Verification email sent. Open the link, then sign in again')).catch(e=>toast('Error: '+e.code));
-window.A={remindAll,remindOne,expRemind,expDone,unlockO:unlockOwner,lockO:lockOwner,ret:returnSale,go:t=>{tab=t;q='';shown=CAP;render();},more:()=>{shown+=CAP;render();},install,verify,delSale,delAcct:()=>askOwner(deleteAccount),gnav:showGuide,gend:endGuide,guide:()=>showGuide(0),exportMenu:()=>askOwner(showExport),csv:exportCsv,receipt,setBiz,q:v=>{q=v; $('lst').innerHTML=tab==='stock'?pRows():cRows();},editProduct:id=>askOwner(()=>editProduct(id)),editCustomer,log:()=>askOwner(showLog),setPin,deleted:()=>askOwner(showDeleted),setOwner,restore,admin,extend,close:()=>closeSheet(),per:v=>{per=v; shown=CAP; if(access().ok){ started=false; startData(); } render();},addSale,addExpense,addProduct,restock,addCustomer,receive,del,editSale,custHistory,errors:showErrors,out:()=>signOut(auth)};
+window.A={importList,importForm,impPreview,impGo,impFile,remindAll,remindOne,expRemind,expDone,unlockO:unlockOwner,lockO:lockOwner,ret:returnSale,go:t=>{tab=t;q='';shown=CAP;render();},more:()=>{shown+=CAP;render();},install,verify,delSale,delAcct:()=>askOwner(deleteAccount),gnav:showGuide,gend:endGuide,guide:()=>showGuide(0),exportMenu:()=>askOwner(showExport),csv:exportCsv,receipt,setBiz,q:v=>{q=v; $('lst').innerHTML=tab==='stock'?pRows():cRows();},editProduct:id=>askOwner(()=>editProduct(id)),editCustomer,log:()=>askOwner(showLog),setPin,deleted:()=>askOwner(showDeleted),setOwner,restore,admin,extend,close:()=>closeSheet(),per:v=>{per=v; shown=CAP; if(access().ok){ started=false; startData(); } render();},addSale,addExpense,addProduct,restock,addCustomer,receive,del,editSale,custHistory,errors:showErrors,out:()=>signOut(auth)};
 
 // ---------- Views ----------
 const TI={dash:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/></svg>`,sales:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>`,exp:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h3"/></svg>`,stock:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>`,cust:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0"/><path d="M16 4.5a3.5 3.5 0 010 7M18 14a6.5 6.5 0 013.5 6"/></svg>`,more:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>`};
@@ -522,7 +564,7 @@ function render(){
     <h2>Recent sales</h2>`+list(S.sales.slice(0,5),saleRow,'No sales yet. Tap Sales to record your first.');
   if(tab==='sales') h=perSel()+list(tSales.slice(0,shown),saleRow,'No sales in this period.')+moreBtn(tSales.length)+fab('addSale','Sale');
   if(tab==='exp') h=perSel()+list(tExp.slice(0,shown),e=>`<div class="row"><div>${esc(e.what)}<small>${dstr(e.t)}</small></div><div><span class="amt neg">${K(e.amt)}</span> <button class="sec sm" aria-label="Delete expense" onclick="A.del('expenses','${e.id}')" aria-label="Delete"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></div>`,'No expenses yet.')+moreBtn(tExp.length)+fab('addExpense','Expense');
-  if(tab==='stock') h=`<input id="q" placeholder="Search products" value="${esc(q)}" oninput="A.q(this.value)"><div id="lst">${pRows()}</div>`+fab('addProduct','Product');
+  if(tab==='stock') h=`${impHint()}<input id="q" placeholder="Search products" value="${esc(q)}" oninput="A.q(this.value)"><div id="lst">${pRows()}</div>`+fab('addProduct','Product');
   if(tab==='cust') h=`${remindBtn()}<input id="q" placeholder="Search customers" value="${esc(q)}" oninput="A.q(this.value)"><div id="lst">${cRows()}</div>`+fab('addCustomer','Customer');
   if(tab==='more'){ const by={}, prod={}, pp={}; tSales.forEach(x=>{by[x.mode||'cash']=(by[x.mode||'cash']||0)+x.total; prod[x.item]=(prod[x.item]||0)+x.total; const o=pp[x.item]||(pp[x.item]={q:0,rev:0,pr:0}); o.q+=(+x.qty||0); o.rev+=x.total; o.pr+=x.total-cogs(x);});
     const cin=sum(tSales.filter(x=>x.mode!=='credit'),x=>x.total)+sum(S.payments.filter(inR),x=>x.amt);
@@ -535,7 +577,7 @@ function render(){
     <div class="stat"><small>Profit</small><b>${V(sales-cg-exp)}</b></div><div class="stat"><small>Cash in − out</small><b>${V(cin-exp)}</b></div></div>
     <h2>Sales by payment method</h2>${rows(by)}<h2>Products: sold and profit</h2>${ppRows}
     <p style="color:var(--mute);margin:4px 0 0;font-size:13px">Cash in = paid sales + Nkongole payments received. Subscription: K${PRICE}/month.</p>
-    <h2>Business</h2><div class="mgroup">${item('A.setBiz()','<path d="M3 9l1-5h16l1 5M4 9v11h16V9M9 20v-6h6v6"/>','Business name',bizName?esc(bizName):'Shown on receipts')}${item('A.exportMenu()','<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>','Export to Excel','Sales, expenses, stock (CSV)')}${item('A.log()','<path d="M12 8v5l3 2"/><circle cx="12" cy="12" r="9"/>','Stock changes','History of edits and restocks')}${item('A.deleted()','<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>','Deleted entries',nDel+' item'+(nDel===1?'':'s')+' you can restore')}</div>
+    <h2>Business</h2><div class="mgroup">${item('A.setBiz()','<path d="M3 9l1-5h16l1 5M4 9v11h16V9M9 20v-6h6v6"/>','Business name',bizName?esc(bizName):'Shown on receipts')}${item('A.importList()','<path d="M12 21V9M7 14l5-5 5 5M4 4h16"/>','Import products','Paste or upload your product list')}${item('A.exportMenu()','<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>','Export to Excel','Sales, expenses, stock (CSV)')}${item('A.log()','<path d="M12 8v5l3 2"/><circle cx="12" cy="12" r="9"/>','Stock changes','History of edits and restocks')}${item('A.deleted()','<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>','Deleted entries',nDel+' item'+(nDel===1?'':'s')+' you can restore')}</div>
     <h2>Security</h2><div class="mgroup">${item('A.setPin()','<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/>','App PIN',localStorage.getItem(pinKey())?'On · tap to turn off':'Lock this phone with 4 digits')}${item('A.setOwner()','<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/>','Owner PIN',ownerHash?'On · tap to change or turn off':'Only you can edit or delete')}</div>
     <h2>Help</h2><div class="mgroup">${item('A.guide()','<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-.9.6-1.5 1-1.5 2M12 17h.01"/>','How to use Zenta','Quick walkthrough')}${isAdmin()?item('A.admin()','<path d="M3 17l6-6 4 4 8-8"/>','Admin: subscribers','')+item('A.errors()','<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L2.4 18a2 2 0 001.7 3h15.8a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/>','Admin: app errors',''):''}</div>
     <div class="mgroup" style="margin-top:18px">${item('A.out()','<path d="M9 4H5v16h4M16 8l4 4-4 4M20 12H9"/>','Sign out','')}</div>
