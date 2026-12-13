@@ -168,6 +168,32 @@ function expBanner(){ const n=new Date(); if(n.getDate()<22||localStorage.getIte
   return `<div class="row" style="border-color:var(--cu,#C4611F);display:block"><b>${last} leaves view on 1 ${next}.</b><br><small>Export it now to keep your own copy. Your records stay stored.</small><div style="margin-top:8px"><button class="sm" onclick="A.expRemind()">Export ${last}</button> <button class="sec sm" onclick="A.expDone()">I have it</button></div></div>`; }
 function expRemind(){ localStorage.setItem(expKey(),'1'); A.per('last'); setTimeout(()=>askOwner(showExport),500); }
 function expDone(){ localStorage.setItem(expKey(),'1'); render(); }
+// ---------- quick-sale buttons and close the day ----------
+const fastKey=()=>'zenta_fast_'+uid;
+function bumpFast(lines){ try{ const m=JSON.parse(localStorage.getItem(fastKey())||'{}'); lines.forEach(l=>{ if(l.p) m[l.p.id]=(m[l.p.id]||0)+1; }); localStorage.setItem(fastKey(),JSON.stringify(m)); }catch(_){} }
+function fastTiles(){ let m={}; try{ m=JSON.parse(localStorage.getItem(fastKey())||'{}'); }catch(_){}
+  const top=S.products.filter(p=>m[p.id]).sort((a,b)=>m[b.id]-m[a.id]).slice(0,8); if(top.length<2) return '';
+  return '<div style="margin-bottom:10px"><small style="color:var(--mute)">Quick sale</small><div style="display:flex;gap:8px;overflow-x:auto;padding:6px 0">'+top.map(p=>'<button class="sec sm" style="white-space:nowrap" onclick="A.addSale(\''+p.id+'\')">'+esc(p.name)+'</button>').join('')+'</div></div>'; }
+function dayNumbers(){
+  const by={}, pay={}; S.sales.forEach(x=>{ const k=x.mode||'cash'; by[k]=(by[k]||0)+(+x.total||0); }); S.payments.forEach(x=>{ const k=x.mode||'cash'; pay[k]=(pay[k]||0)+(+x.amt||0); });
+  const exp=S.expenses.reduce((n,x)=>n+(+x.amt||0),0), sales=S.sales.reduce((n,x)=>n+(+x.total||0),0);
+  return {by,pay,exp,sales,cashIn:(by.cash||0)+(pay.cash||0)}; }
+function closeDay(){ askOwner(()=>{ if(per!=='today'){ A.per('today'); toast('Loading today…'); setTimeout(closeDayForm,1400); } else closeDayForm(); }); }
+function closeDayForm(){
+  const n=dayNumbers(), f0=localStorage.getItem('zenta_float')||'', mm=k=>(n.by[k]||0)+(n.pay[k]||0);
+  $('sin').innerHTML='<h2 style="margin-top:0">Close the day</h2><p style="color:var(--mute);font-size:14px;margin-bottom:8px">Check today\'s money against your till and your phones.</p>'+
+   '<div class="row"><span>Cash sales</span><span class="amt">'+K(n.by.cash||0)+'</span></div><div class="row"><span>Nkongole paid in cash</span><span class="amt">'+K(n.pay.cash||0)+'</span></div><div class="row"><span>Expenses (taken from the till)</span><span class="amt neg">−'+K(n.exp)+'</span></div>'+
+   '<label>Cash you started the day with (K)</label><input id="cdFloat" type="number" inputmode="decimal" value="'+esc(f0)+'"><label>Cash counted in the till now (K)</label><input id="cdCount" type="number" inputmode="decimal"><div id="cdOut"></div>'+
+   '<h3 style="margin:10px 0 6px">Mobile money and bank today</h3><div class="row"><span>MTN Money</span><span class="amt">'+K(mm('mtn'))+'</span></div><div class="row"><span>Airtel Money</span><span class="amt">'+K(mm('airtel'))+'</span></div><div class="row"><span>Bank</span><span class="amt">'+K(mm('bank'))+'</span></div><small style="color:var(--mute)">Compare these with your phone and bank balances.</small>'+
+   '<button style="width:100%;margin-top:10px" onclick="A.cdCheck()">Check my cash</button><button class="sec" style="width:100%;margin-top:8px" onclick="A.cdShare()">Send summary on WhatsApp</button><button class="sec" style="width:100%;margin-top:8px" onclick="A.close()">Close</button>';
+  $('sheet').style.display='flex'; }
+function cdCalc(){ const n=dayNumbers(), fl=+$('cdFloat').value||0, cnt=$('cdCount').value===''?null:+$('cdCount').value, exp=fl+n.cashIn-n.exp; return {n,fl,cnt,exp,diff:cnt===null?null:Math.round((cnt-exp)*100)/100}; }
+function cdCheck(){ const c=cdCalc(); if(c.cnt===null) return toast('Type the cash you counted');
+  localStorage.setItem('zenta_float',String(c.cnt));
+  $('cdOut').innerHTML='<div class="row" style="display:block;margin:8px 0"><div>Zenta expects <b>'+K(c.exp)+'</b> in the till.</div><div>You counted <b>'+K(c.cnt)+'</b>.</div><div style="margin-top:6px;color:'+(c.diff===0?'var(--g2,#0F7B5C)':'var(--red,#B3261E)')+'"><b>'+(c.diff===0?'It matches.':(c.diff<0?'Short by '+K(-c.diff):'Over by '+K(c.diff)))+'</b></div></div>'; }
+function cdShare(){ const c=cdCalc(), d=new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
+  const t=['*'+(bizName||'My shop')+'* · Day close · '+d,'Sales today: '+K(c.n.sales),'Cash expected: '+K(c.exp)].concat(c.cnt===null?[]:['Cash counted: '+K(c.cnt),'Difference: '+(c.diff===0?'none':(c.diff<0?'short '+K(-c.diff):'over '+K(c.diff)))]).join('\n');
+  window.open('https://wa.me/?text='+encodeURIComponent(t),'_blank'); }
 // ---------- weekly stock check ----------
 const scKey='zenta_sc_last'; let scCounts={}, scDiffs=[];
 const scBanner = () => { if(S.products.length<5) return ''; const last=+localStorage.getItem(scKey)||0; if(last&&(Date.now()-last)/864e5<7) return '';
@@ -213,7 +239,7 @@ function parseImport(txt){
     if(why) bad.push('Line '+(i+1)+': '+why+' ('+ln.slice(0,40)+')'); else rows.push({name,qty,cost,price,pack:pack||0});
   });
   return {rows,bad};
-    }
+}
 function importForm(){
   $('sin').innerHTML='<h2 style="margin-top:0">Import products</h2><p style="color:var(--mute);font-size:14px;margin-bottom:8px">One product per line:<br><b>Name, Quantity, Cost of one piece, Selling price of one piece</b><br>and, if you like, Pieces in a pack.</p><p style="font-size:13px;color:var(--mute);margin-bottom:8px">Example:<br>Bread, 24, 9, 12<br>Eggs, 60, 1, 1.5, 30</p><textarea id="impTxt" placeholder="Paste your list here" style="width:100%;min-height:150px;font:15px/1.4 monospace;border:1px solid var(--line);border-radius:14px;padding:12px;background:#fff;color:inherit"></textarea><p style="margin:8px 0;font-size:13px;color:var(--mute)">From Excel: copy the cells and paste them here, or save the sheet as CSV and choose the file.</p><input type="file" id="impFile" accept=".csv,.txt,text/csv,text/plain" onchange="A.impFile(this)"><button style="width:100%;margin-top:10px" onclick="A.impPreview()">Check my list</button><button class="sec" style="width:100%;margin-top:8px" onclick="A.close()">Close</button>';
   $('impTxt').value=impText; $('sheet').style.display='flex'; }
@@ -316,7 +342,7 @@ async function custHistory(id){
       '<h3 style="margin:12px 0 8px">All activity</h3>'+(act.map(r=>`<div class="row"><div>${esc(r.txt)}<small>${dstr(r.t)}</small></div><span class="amt ${r.amt>0?'cr':''}">${r.amt<0?'−':'+'}${K(Math.abs(r.amt))}</span></div>`).join('')||'<div class="empty">No records.</div>')+
       (c.owed>0?`<button style="width:100%;margin-top:8px" onclick="window.open('${waLink(c,remindText(c,unpaid))}','_blank')">Remind on WhatsApp</button>`:'')+'<button class="sec" style="width:100%;margin-top:8px" onclick="A.close()">Close</button>';
   }catch(e){ $('sin').innerHTML='<h2 style="margin-top:0">'+esc(c.name)+'</h2><p>'+esc(friendly(e))+'</p><button class="sec" style="width:100%" onclick="A.close()">Close</button>'; }
-        }
+}
 const restore = (n,id) => { const s=n==='sales'?D.sales.find(x=>x.id===id):null;
   if(s){ const b=writeBatch(db), p=prodOf(s); b.update(docRef('sales',id),{deleted:false,delAt:null});
     if(p) b.update(docRef('products',p.id),{qty:inc(-s.qty)}); if(s.mode==='credit'&&s.cid) b.update(docRef('customers',s.cid),{owed:inc(s.total)}); b.commit(); }
@@ -460,7 +486,7 @@ function chipify(id){ const sel=$(id); sel.style.display='none';
 function stepify(id){ const inp=$(id), w=document.createElement('div'); w.className='step'; inp.before(w);
   const m=document.createElement('button'), p=document.createElement('button'); m.type=p.type='button'; m.textContent='−'; p.textContent='+'; m.setAttribute('aria-label','Less'); p.setAttribute('aria-label','More');
   w.append(m,inp,p); m.onclick=()=>{ inp.value=Math.max(1,(+inp.value||1)-1); }; p.onclick=()=>{ inp.value=(+inp.value||0)+1; }; }
-function addSale(){
+function addSale(presetPid){
   const basket=[];
   const readLine=v=>{
     const p=S.products.find(x=>x.id===v.pid), packs=(v.unit==='pack'&&p&&p.pack>0)?+v.qty:0;
@@ -491,7 +517,7 @@ function addSale(){
     lines.forEach((l,i)=>{ sum+=l.total; const d={t:now+i,item:l.item,qty:l.qty,price:l.price,total:l.total,mode:v.mode,cid:v.cid||'',cname:c?c.name:'',pid:l.p?l.p.id:'',cost:l.cost,packs:l.packs,packPrice:l.packPrice}; if(bid) d.basket=bid; b.set(doc(col('sales')),d); });
     Object.entries(need).forEach(([pid,q])=>b.update(docRef('products',pid),{qty:inc(-q)}));
     if(v.mode==='credit') b.update(docRef('customers',v.cid),{owed:inc(r2(sum))});
-    await b.commit(); toast(lines.length>1?'Sale saved ('+lines.length+' items)':'Sale saved');
+    bumpFast(lines); await b.commit(); toast(lines.length>1?'Sale saved ('+lines.length+' items)':'Sale saved');
   });
   chipify('f_mode'); chipify('f_unit'); stepify('f_qty');
   const sel=$('f_pid'); sel.insertAdjacentHTML('beforebegin','<input id="ps" placeholder="Type to search products">');
@@ -500,6 +526,7 @@ function addSale(){
   const setPrice=()=>{ const p=S.products.find(x=>x.id===sel.value); if(p) $('f_price').value=($('f_unit').value==='pack'&&p.pack>0)?r2(p.price*p.pack):p.price; };
   const showCost=()=>{ const on=!sel.value, el=$('f_icost'); el.style.display=on?'':'none'; el.previousElementSibling.style.display=on?'':'none'; };
   sel.onchange=()=>{ setPrice(); showCost(); }; $('f_unit').onchange=setPrice; showCost();
+  if(typeof presetPid==='string' && presetPid && S.products.find(x=>x.id===presetPid)){ sel.value=presetPid; sel.onchange(); }
   $('ps').oninput=()=>fill($('ps').value);
   // ---- basket: several items in one sale ----
   $('ok').insertAdjacentHTML('beforebegin','<div id="basketBox"></div><button class="sec" id="addmore" style="width:100%;margin-bottom:8px">+ Add another item</button>');
@@ -528,7 +555,7 @@ function addProduct(){
     if(+v.qty<0||+v.cost<0||+v.price<0) return toast('Numbers cannot be negative'), false;
     const cost=costOf(v), price=+v.price||0; if(!okCost(cost,price)) return false;
     await addDoc(col('products'),{t:Date.now(),name:v.name,qty:+v.qty||0,cost,price,pack:+v.packSize||0}); toast('Product saved'); });
-}
+  }
 function restock(id){
   const p=S.products.find(x=>x.id===id), f=[{k:'n',label:'Pieces received',type:'number'}];
   if(p.pack>0) f.push({k:'packs',label:'Or packs received (1 pack = '+p.pack+' pieces)',type:'number'});
@@ -565,7 +592,7 @@ function install(){ if(deferred){ deferred.prompt(); deferred=null; return; }
   const ios=/iphone|ipad|ipod/i.test(navigator.userAgent);
   $('sin').innerHTML='<h2 style="margin-top:0">Install Zenta</h2><p style="margin-bottom:14px">'+(ios?'Tap the <b>Share</b> button in Safari, then <b>Add to Home Screen</b>.':'Open the browser menu (⋮) and tap <b>Install app</b> or <b>Add to Home screen</b>.')+'</p><button class="sec" style="width:100%" onclick="A.close()">Close</button>'; $('sheet').style.display='flex'; }
 const verify=()=>sendEmailVerification(auth.currentUser).then(()=>toast('Verification email sent. Open the link, then sign in again')).catch(e=>toast('Error: '+e.code));
-window.A={stockCheck,stockCheckBack:scForm,scFilter,scCompare,scApply,scSnooze,importList,importForm,impPreview,impGo,impFile,remindAll,remindOne,expRemind,expDone,unlockO:unlockOwner,lockO:lockOwner,ret:returnSale,go:t=>{tab=t;q='';shown=CAP;render();},more:()=>{shown+=CAP;render();},install,verify,delSale,delAcct:()=>askOwner(deleteAccount),gnav:showGuide,gend:endGuide,guide:()=>showGuide(0),exportMenu:()=>askOwner(showExport),csv:exportCsv,receipt,setBiz,q:v=>{q=v; $('lst').innerHTML=tab==='stock'?pRows():cRows();},editProduct:id=>askOwner(()=>editProduct(id)),editCustomer,log:()=>askOwner(showLog),setPin,deleted:()=>askOwner(showDeleted),setOwner,restore,admin,extend,close:()=>closeSheet(),per:v=>{per=v; shown=CAP; if(access().ok){ started=false; startData(); } render();},addSale,addExpense,addProduct,restock,addCustomer,receive,del,editSale,custHistory,errors:showErrors,out:()=>signOut(auth)};
+window.A={closeDay,cdCheck,cdShare,stockCheck,stockCheckBack:scForm,scFilter,scCompare,scApply,scSnooze,importList,importForm,impPreview,impGo,impFile,remindAll,remindOne,expRemind,expDone,unlockO:unlockOwner,lockO:lockOwner,ret:returnSale,go:t=>{tab=t;q='';shown=CAP;render();},more:()=>{shown+=CAP;render();},install,verify,delSale,delAcct:()=>askOwner(deleteAccount),gnav:showGuide,gend:endGuide,guide:()=>showGuide(0),exportMenu:()=>askOwner(showExport),csv:exportCsv,receipt,setBiz,q:v=>{q=v; $('lst').innerHTML=tab==='stock'?pRows():cRows();},editProduct:id=>askOwner(()=>editProduct(id)),editCustomer,log:()=>askOwner(showLog),setPin,deleted:()=>askOwner(showDeleted),setOwner,restore,admin,extend,close:()=>closeSheet(),per:v=>{per=v; shown=CAP; if(access().ok){ started=false; startData(); } render();},addSale,addExpense,addProduct,restock,addCustomer,receive,del,editSale,custHistory,errors:showErrors,out:()=>signOut(auth)};
 
 // ---------- Views ----------
 const TI={dash:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/></svg>`,sales:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>`,exp:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h3"/></svg>`,stock:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>`,cust:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0"/><path d="M16 4.5a3.5 3.5 0 010 7M18 14a6.5 6.5 0 013.5 6"/></svg>`,more:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>`};
@@ -597,7 +624,7 @@ function render(){
     <div class="stat cu"><small>Outstanding Nkongole</small><b>${K(owed)}</b></div></div>
     ${low.length?`<h2>Running low</h2>`+low.map(p=>`<div class="row"><span>${esc(p.name)}</span><span class="amt neg">${p.qty} left</span></div>`).join(''):''}
     <h2>Recent sales</h2>`+list(S.sales.slice(0,5),saleRow,'No sales yet. Tap Sales to record your first.');
-  if(tab==='sales') h=perSel()+list(tSales.slice(0,shown),saleRow,'No sales in this period.')+moreBtn(tSales.length)+fab('addSale','Sale');
+  if(tab==='sales') h=fastTiles()+perSel()+list(tSales.slice(0,shown),saleRow,'No sales in this period.')+moreBtn(tSales.length)+fab('addSale','Sale');
   if(tab==='exp') h=perSel()+list(tExp.slice(0,shown),e=>`<div class="row"><div>${esc(e.what)}<small>${dstr(e.t)}</small></div><div><span class="amt neg">${K(e.amt)}</span> <button class="sec sm" aria-label="Delete expense" onclick="A.del('expenses','${e.id}')" aria-label="Delete"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></div>`,'No expenses yet.')+moreBtn(tExp.length)+fab('addExpense','Expense');
   if(tab==='stock') h=`${impHint()}<input id="q" placeholder="Search products" value="${esc(q)}" oninput="A.q(this.value)"><div id="lst">${pRows()}</div>`+fab('addProduct','Product');
   if(tab==='cust') h=`${remindBtn()}<input id="q" placeholder="Search customers" value="${esc(q)}" oninput="A.q(this.value)"><div id="lst">${cRows()}</div>`+fab('addCustomer','Customer');
@@ -612,7 +639,7 @@ function render(){
     <div class="stat"><small>Profit</small><b>${V(sales-cg-exp)}</b></div><div class="stat"><small>Cash in − out</small><b>${V(cin-exp)}</b></div></div>
     <h2>Sales by payment method</h2>${rows(by)}<h2>Products: sold and profit</h2>${ppRows}
     <p style="color:var(--mute);margin:4px 0 0;font-size:13px">Cash in = paid sales + Nkongole payments received. Subscription: K${PRICE}/month.</p>
-    <h2>Business</h2><div class="mgroup">${item('A.setBiz()','<path d="M3 9l1-5h16l1 5M4 9v11h16V9M9 20v-6h6v6"/>','Business name',bizName?esc(bizName):'Shown on receipts')}${item('A.importList()','<path d="M12 21V9M7 14l5-5 5 5M4 4h16"/>','Import products','Paste or upload your product list')}${item('A.exportMenu()','<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>','Export to Excel','Sales, expenses, stock (CSV)')}${item('A.stockCheck()','<path d="M9 11l3 3 8-8M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V7a2 2 0 012-2h9"/>','Stock check','Count the shelf and compare with Zenta')}${item('A.log()','<path d="M12 8v5l3 2"/><circle cx="12" cy="12" r="9"/>','Stock changes','History of edits and restocks')}${item('A.deleted()','<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>','Deleted entries',nDel+' item'+(nDel===1?'':'s')+' you can restore')}</div>
+    <h2>Business</h2><div class="mgroup">${item('A.setBiz()','<path d="M3 9l1-5h16l1 5M4 9v11h16V9M9 20v-6h6v6"/>','Business name',bizName?esc(bizName):'Shown on receipts')}${item('A.importList()','<path d="M12 21V9M7 14l5-5 5 5M4 4h16"/>','Import products','Paste or upload your product list')}${item('A.exportMenu()','<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>','Export to Excel','Sales, expenses, stock (CSV)')}${item('A.closeDay()','<path d="M12 8v4l3 2M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>','Close the day','Check your cash against Zenta')}${item('A.stockCheck()','<path d="M9 11l3 3 8-8M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V7a2 2 0 012-2h9"/>','Stock check','Count the shelf and compare with Zenta')}${item('A.log()','<path d="M12 8v5l3 2"/><circle cx="12" cy="12" r="9"/>','Stock changes','History of edits and restocks')}${item('A.deleted()','<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>','Deleted entries',nDel+' item'+(nDel===1?'':'s')+' you can restore')}</div>
     <h2>Security</h2><div class="mgroup">${item('A.setPin()','<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/>','App PIN',localStorage.getItem(pinKey())?'On · tap to turn off':'Lock this phone with 4 digits')}${item('A.setOwner()','<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/>','Owner PIN',ownerHash?'On · tap to change or turn off':'Only you can edit or delete')}</div>
     <h2>Help</h2><div class="mgroup">${item('A.guide()','<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-.9.6-1.5 1-1.5 2M12 17h.01"/>','How to use Zenta','Quick walkthrough')}${isAdmin()?item('A.admin()','<path d="M3 17l6-6 4 4 8-8"/>','Admin: subscribers','')+item('A.errors()','<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L2.4 18a2 2 0 001.7 3h15.8a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/>','Admin: app errors',''):''}</div>
     <div class="mgroup" style="margin-top:18px">${item('A.out()','<path d="M9 4H5v16h4M16 8l4 4-4 4M20 12H9"/>','Sign out','')}</div>
