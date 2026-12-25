@@ -119,7 +119,7 @@ function sheet(title, fields, onSave, saveLabel='Save'){
     }catch(e){ toast(friendly(e)); }
     btn.disabled=false; btn.textContent=lbl;
   };
-                                                                                                                    }
+}
 const isAdmin = () => auth.currentUser && (auth.currentUser.email||'').toLowerCase() === ADMIN_EMAIL.toLowerCase();
 let ADM = {};
 async function admin(){
@@ -131,13 +131,20 @@ async function admin(){
       rows.push({uid,k,st,em:(a.email||'').toLowerCase(),ph:(a.phone||'').replace(/[^\d]/g,''),phone:((a.phone||'')+(a.email?' · '+a.email:''))||uid.slice(0,8),txt:k==='paid'?`Paid · ${Math.ceil((pu-now)/864e5)} days left`:k==='trial'?`Trial · ${tl} days left`:a.noTrial?'No free trial (already used) · waiting for payment':'Expired'}); });
     const pc={}; rows.forEach(r=>{ if(r.ph) pc[r.ph]=(pc[r.ph]||0)+1; });
     const latest={}; rows.forEach(r=>{ if(r.em&&(!latest[r.em]||r.st>latest[r.em].st)) latest[r.em]=r; });
-    const list=rows.filter(r=>!r.em||latest[r.em]===r);
+    const all=rows.filter(r=>!r.em||latest[r.em]===r), hid=new Set(JSON.parse(localStorage.getItem('zenta_admin_hidden')||'[]')), list=all.filter(r=>!hid.has(r.uid)), hidList=all.filter(r=>hid.has(r.uid)), shownRows=adminShowHidden?hidList:list;
     const n=k=>list.filter(r=>r.k===k).length;
-    $('sin').innerHTML=`<h2 style="margin-top:0">Subscribers (${list.length})</h2><p style="color:var(--mute);margin-bottom:10px">Paid ${n('paid')} · Trial ${n('trial')} · Expired ${n('expired')} · Monthly income about K${n('paid')*PRICE}</p>`+
-      (list.map(r=>`<div class="row"><div>${esc(r.phone)}<small class="${r.k==='expired'?'neg':''}">${r.txt}${pc[r.ph]>1?` · ⚠ ${pc[r.ph]} accounts share this phone (possible trial reset)`:''}</small></div><button class="sm" onclick="A.extend('${r.uid}')">+30 days</button></div>`).join('')||'<div class="empty">No subscribers yet.</div>')+
+    $('sin').innerHTML=`<h2 style="margin-top:0">Subscribers (${list.length})</h2><p style="color:var(--mute);margin-bottom:10px">Paid ${n('paid')} · Trial ${n('trial')} · Expired ${n('expired')} · Monthly income about K${n('paid')*PRICE}</p>${hidList.length||adminShowHidden?`<button class="sec sm" style="margin-bottom:10px" onclick="A.toggleHidden()">${adminShowHidden?'Back to members':'Show hidden ('+hidList.length+')'}</button>`:''}`+
+      (shownRows.map(r=>`<div class="row"><div>${esc(r.phone)}<small class="${r.k==='expired'?'neg':''}">${r.txt}${pc[r.ph]>1?` · ⚠ ${pc[r.ph]} accounts share this phone (possible trial reset)`:''}</small></div>${adminShowHidden?`<button class="sm" onclick="A.unhide('${r.uid}')">Unhide</button>`:`<div style="display:flex;gap:6px"><button class="sm" onclick="A.extend('${r.uid}')">+30 days</button><button class="sec sm" aria-label="Hide" onclick="A.hide('${r.uid}','${r.k}')">Hide</button></div>`}</div>`).join('')||'<div class="empty">No subscribers yet.</div>')+
       '<button class="sec" style="width:100%;margin-top:8px" onclick="A.close()">Close</button>';
   }catch(e){ $('sin').innerHTML='<h2>Subscribers</h2><p>Could not load: '+esc(e.code||e.message)+'</p><button class="sec" style="width:100%" onclick="A.close()">Close</button>'; }
 }
+let adminShowHidden=false;
+function hiddenList(){ try{ return JSON.parse(localStorage.getItem('zenta_admin_hidden')||'[]'); }catch(e){ return []; } }
+function hideMember(id,k){ if(k==='paid') return toast('A paid member cannot be hidden');
+  if(!confirm('Hide this member from your list? Nothing is deleted, and you can unhide them later.')) return;
+  const h=hiddenList(); if(!h.includes(id)) h.push(id); localStorage.setItem('zenta_admin_hidden',JSON.stringify(h)); admin(); }
+function unhideMember(id){ localStorage.setItem('zenta_admin_hidden',JSON.stringify(hiddenList().filter(x=>x!==id))); admin(); }
+function toggleHidden(){ adminShowHidden=!adminShowHidden; admin(); }
 async function showErrors(){
   $('sin').innerHTML='<h2 style="margin-top:0">App errors</h2><p>Loading…</p>'; $('sheet').style.display='flex';
   try{ const s=await getDocs(query(collection(db,'errors'),orderBy('t','desc'),limit(30)));
@@ -242,7 +249,7 @@ function parseImport(txt){
     if(why) bad.push('Line '+(i+1)+': '+why+' ('+ln.slice(0,40)+')'); else rows.push({name,qty,cost,price,pack:pack||0});
   });
   return {rows,bad};
-                 }
+}
 function importForm(){
   $('sin').innerHTML='<h2 style="margin-top:0">Import products</h2><p style="color:var(--mute);font-size:14px;margin-bottom:8px">One product per line:<br><b>Name, Quantity, Cost of one piece, Selling price of one piece</b><br>and, if you like, Pieces in a pack.</p><p style="font-size:13px;color:var(--mute);margin-bottom:8px">Example:<br>Bread, 24, 9, 12<br>Eggs, 60, 1, 1.5, 30</p><textarea id="impTxt" placeholder="Paste your list here" style="width:100%;min-height:150px;font:15px/1.4 monospace;border:1px solid var(--line);border-radius:14px;padding:12px;background:#fff;color:inherit"></textarea><p style="margin:8px 0;font-size:13px;color:var(--mute)">From Excel: copy the cells and paste them here, or save the sheet as CSV and choose the file.</p><input type="file" id="impFile" accept=".csv,.txt,text/csv,text/plain" onchange="A.impFile(this)"><button style="width:100%;margin-top:10px" onclick="A.impPreview()">Check my list</button><button class="sec" style="width:100%;margin-top:8px" onclick="A.close()">Close</button>';
   $('impTxt').value=impText; $('sheet').style.display='flex'; }
@@ -345,7 +352,7 @@ async function custHistory(id){
       '<h3 style="margin:12px 0 8px">All activity</h3>'+(act.map(r=>`<div class="row"><div>${esc(r.txt)}<small>${dstr(r.t)}</small></div><span class="amt ${r.amt>0?'cr':''}">${r.amt<0?'−':'+'}${K(Math.abs(r.amt))}</span></div>`).join('')||'<div class="empty">No records.</div>')+
       (c.owed>0?`<button style="width:100%;margin-top:8px" onclick="window.open('${waLink(c,remindText(c,unpaid))}','_blank')">Remind on WhatsApp</button>`:'')+'<button class="sec" style="width:100%;margin-top:8px" onclick="A.close()">Close</button>';
   }catch(e){ $('sin').innerHTML='<h2 style="margin-top:0">'+esc(c.name)+'</h2><p>'+esc(friendly(e))+'</p><button class="sec" style="width:100%" onclick="A.close()">Close</button>'; }
-          }
+}
 const restore = (n,id) => { const s=n==='sales'?D.sales.find(x=>x.id===id):null;
   if(s){ const b=writeBatch(db), p=prodOf(s); b.update(docRef('sales',id),{deleted:false,delAt:null});
     if(p) b.update(docRef('products',p.id),{qty:inc(-s.qty)}); if(s.mode==='credit'&&s.cid) b.update(docRef('customers',s.cid),{owed:inc(s.total)}); b.commit(); }
@@ -557,7 +564,7 @@ function addProduct(){
     if(+v.qty<0||+v.cost<0||+v.price<0) return toast('Numbers cannot be negative'), false;
     const cost=costOf(v), price=+v.price||0; if(!okCost(cost,price)) return false;
     await addDoc(col('products'),{t:Date.now(),name:v.name,qty:+v.qty||0,cost,price,pack:+v.packSize||0}); toast('Product saved'); });
-            }
+}
 function restock(id){
   const p=S.products.find(x=>x.id===id), f=[{k:'n',label:'Pieces received',type:'number'}];
   if(p.pack>0) f.push({k:'packs',label:'Or packs received (1 pack = '+p.pack+' pieces)',type:'number'});
@@ -594,7 +601,7 @@ function install(){ if(deferred){ deferred.prompt(); deferred=null; return; }
   const ios=/iphone|ipad|ipod/i.test(navigator.userAgent);
   $('sin').innerHTML='<h2 style="margin-top:0">Install Zenta</h2><p style="margin-bottom:14px">'+(ios?'Tap the <b>Share</b> button in Safari, then <b>Add to Home Screen</b>.':'Open the browser menu (⋮) and tap <b>Install app</b> or <b>Add to Home screen</b>.')+'</p><button class="sec" style="width:100%" onclick="A.close()">Close</button>'; $('sheet').style.display='flex'; }
 const verify=()=>sendEmailVerification(auth.currentUser).then(()=>toast('Verification email sent. Open the link, then sign in again')).catch(e=>toast('Error: '+e.code));
-window.A={closeDay,cdCheck,cdSave,stockCheck,stockCheckBack:scForm,scFilter,scCompare,scApply,scSnooze,importList,importForm,impPreview,impGo,impFile,remindAll,remindOne,expRemind,expDone,unlockO:unlockOwner,lockO:lockOwner,ret:returnSale,go:t=>{tab=t;q='';shown=CAP;render();},more:()=>{shown+=CAP;render();},install,verify,delSale,delAcct:()=>askOwner(deleteAccount),gnav:showGuide,gend:endGuide,guide:()=>showGuide(0),exportMenu:()=>askOwner(showExport),csv:exportCsv,receipt,setBiz,q:v=>{q=v; $('lst').innerHTML=tab==='stock'?pRows():cRows();},editProduct:id=>askOwner(()=>editProduct(id)),editCustomer,log:()=>askOwner(showLog),setPin,deleted:()=>askOwner(showDeleted),setOwner,restore,admin,extend,close:()=>closeSheet(),per:v=>{per=v; shown=CAP; if(access().ok){ started=false; startData(); } render();},addSale,addExpense,addProduct,restock,addCustomer,receive,del,editSale,custHistory,errors:showErrors,out:()=>signOut(auth)};
+window.A={hide:hideMember,unhide:unhideMember,toggleHidden,closeDay,cdCheck,cdSave,stockCheck,stockCheckBack:scForm,scFilter,scCompare,scApply,scSnooze,importList,importForm,impPreview,impGo,impFile,remindAll,remindOne,expRemind,expDone,unlockO:unlockOwner,lockO:lockOwner,ret:returnSale,go:t=>{tab=t;q='';shown=CAP;render();},more:()=>{shown+=CAP;render();},install,verify,delSale,delAcct:()=>askOwner(deleteAccount),gnav:showGuide,gend:endGuide,guide:()=>showGuide(0),exportMenu:()=>askOwner(showExport),csv:exportCsv,receipt,setBiz,q:v=>{q=v; $('lst').innerHTML=tab==='stock'?pRows():cRows();},editProduct:id=>askOwner(()=>editProduct(id)),editCustomer,log:()=>askOwner(showLog),setPin,deleted:()=>askOwner(showDeleted),setOwner,restore,admin,extend,close:()=>closeSheet(),per:v=>{per=v; shown=CAP; if(access().ok){ started=false; startData(); } render();},addSale,addExpense,addProduct,restock,addCustomer,receive,del,editSale,custHistory,errors:showErrors,out:()=>signOut(auth)};
 
 // ---------- Views ----------
 const TI={dash:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/></svg>`,sales:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>`,exp:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h3"/></svg>`,stock:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>`,cust:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0"/><path d="M16 4.5a3.5 3.5 0 010 7M18 14a6.5 6.5 0 013.5 6"/></svg>`,more:`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>`};
