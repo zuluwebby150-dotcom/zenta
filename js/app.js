@@ -235,6 +235,24 @@ async function scApply(){
       await Promise.race([b.commit(),new Promise(res=>setTimeout(res,4000))]); }
     scCounts={}; scDiffs=[]; toast('Stock updated to your counts'); closeSheet(); render();
   }catch(e){ toast(friendly(e)); } }
+// ---------- profit by month (this month and last month) ----------
+let mSum=null, mSumAt=0, mSumBusy=false;
+async function loadMonthSum(){
+  if(mSumBusy||(mSum&&Date.now()-mSumAt<15000)) return; mSumBusy=true;
+  try{
+    const n=new Date(), m0=new Date(n.getFullYear(),n.getMonth(),1).getTime(), p0=new Date(n.getFullYear(),n.getMonth()-1,1).getTime();
+    const [sq,eq]=await Promise.all(['sales','expenses'].map(c=>getDocs(query(col(c),where('t','>=',p0)))));
+    const cur={sales:0,cg:0,exp:0}, prev={sales:0,cg:0,exp:0};
+    sq.docs.forEach(d=>{ const x=d.data(); if(x.deleted) return; const b=x.t>=m0?cur:prev; b.sales+=(+x.total||0); b.cg+=(+x.qty||0)*(x.cost!==undefined?x.cost:((S.products.find(p=>p.name===x.item)||{}).cost||0)); });
+    eq.docs.forEach(d=>{ const x=d.data(); if(x.deleted) return; (x.t>=m0?cur:prev).exp+=(+x.amt||0); });
+    mSum={cur,prev,names:[n.toLocaleString('en-GB',{month:'long'}),new Date(n.getFullYear(),n.getMonth()-1,1).toLocaleString('en-GB',{month:'long'})]}; mSumAt=Date.now();
+    if(tab==='more') render();
+  }catch(e){}
+  mSumBusy=false; }
+function monthCard(){
+  if(!mSum) return '<h2>Profit by month</h2><div class="empty">Loading…</div>';
+  const one=(b,name)=>{ const p=r2(b.sales-b.cg-b.exp); return `<div class="stat"><small>${esc(name)}</small><b style="color:${isUnlocked()?(p<0?'var(--red)':'var(--g2)'):'inherit'}">${V(p)}</b><small>Sales ${K(r2(b.sales))}</small><small>Costs ${V(r2(b.cg+b.exp))}</small></div>`; };
+  return `<h2>Profit by month</h2><div class="grid">${one(mSum.cur,mSum.names[0]+' so far')}${one(mSum.prev,mSum.names[1])}</div><p style="color:var(--mute);margin:0 0 10px;font-size:13px">Profit = sales − cost of goods − expenses. Costs = cost of goods plus expenses.</p>`; }
 // ---------- import a product list ----------
 let impRows=[], impText='';
 const impHint = () => S.products.length<5 ? '<div class="row" style="display:block"><b>Setting up your shop?</b><br><small>Import your whole product list in one go, instead of typing each one.</small><div style="margin-top:8px"><button class="sm" onclick="A.importList()">Import products</button></div></div>' : '';
@@ -637,14 +655,14 @@ function render(){
   if(tab==='exp') h=perSel()+list(tExp.slice(0,shown),e=>`<div class="row"><div>${esc(e.what)}<small>${dstr(e.t)}</small></div><div><span class="amt neg">${K(e.amt)}</span> <button class="sec sm" aria-label="Delete expense" onclick="A.del('expenses','${e.id}')" aria-label="Delete"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></div>`,'No expenses yet.')+moreBtn(tExp.length)+fab('addExpense','Expense');
   if(tab==='stock') h=`${impHint()}<input id="q" placeholder="Search products" value="${esc(q)}" oninput="A.q(this.value)"><div id="lst">${pRows()}</div>`+fab('addProduct','Product');
   if(tab==='cust') h=`${remindBtn()}<input id="q" placeholder="Search customers" value="${esc(q)}" oninput="A.q(this.value)"><div id="lst">${cRows()}</div>`+fab('addCustomer','Customer');
-  if(tab==='more'){ const by={}, prod={}, pp={}; tSales.forEach(x=>{by[x.mode||'cash']=(by[x.mode||'cash']||0)+x.total; prod[x.item]=(prod[x.item]||0)+x.total; const o=pp[x.item]||(pp[x.item]={q:0,rev:0,pr:0}); o.q+=(+x.qty||0); o.rev+=x.total; o.pr+=x.total-cogs(x);});
+  if(tab==='more'){ loadMonthSum(); const by={}, prod={}, pp={}; tSales.forEach(x=>{by[x.mode||'cash']=(by[x.mode||'cash']||0)+x.total; prod[x.item]=(prod[x.item]||0)+x.total; const o=pp[x.item]||(pp[x.item]={q:0,rev:0,pr:0}); o.q+=(+x.qty||0); o.rev+=x.total; o.pr+=x.total-cogs(x);});
     const cin=sum(tSales.filter(x=>x.mode!=='credit'),x=>x.total)+sum(S.payments.filter(inR),x=>x.amt);
     const rows=o=>Object.entries(o).sort((p,q)=>q[1]-p[1]).slice(0,6).map(([k,v])=>`<div class="row"><span>${esc(ML[k]||k)}</span><span class="amt">${K(v)}</span></div>`).join('')||'<div class="empty">Nothing yet.</div>';
     const I=p=>`<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
     const item=(fn,ic,t,sub)=>`<button class="mi" onclick="${fn}"><span class="mi-ic">${I(ic)}</span><span class="mi-t">${t}${sub?`<small>${sub}</small>`:''}</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg></button>`;
     const ppRows=Object.entries(pp).sort((a,b)=>isUnlocked()?b[1].pr-a[1].pr:b[1].q-a[1].q).slice(0,25).map(([n,o])=>`<div class="row"><span>${esc(n)}<small>${o.q} sold · Sales ${K(o.rev)}</small></span><span class="amt">${V(o.pr)}</span></div>`).join('')||'<div class="empty">Nothing yet.</div>';
     const nDel=Object.values(D).reduce((n,a)=>n+a.length,0);
-    h=`${perSel()}<div class="grid"><div class="stat"><small>Sales</small><b>${K(sales)}</b></div><div class="stat"><small>Expenses</small><b>${V(exp)}</b></div>
+    h=`${monthCard()}${perSel()}<div class="grid"><div class="stat"><small>Sales</small><b>${K(sales)}</b></div><div class="stat"><small>Expenses</small><b>${V(exp)}</b></div>
     <div class="stat"><small>Profit</small><b>${V(sales-cg-exp)}</b></div><div class="stat"><small>Cash in − out</small><b>${V(cin-exp)}</b></div></div>
     <h2>Sales by payment method</h2>${rows(by)}<h2>Products: sold and profit</h2>${ppRows}
     <p style="color:var(--mute);margin:4px 0 0;font-size:13px">Cash in = paid sales + Nkongole payments received. Subscription: K${PRICE}/month.</p>
